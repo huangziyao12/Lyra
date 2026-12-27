@@ -1,26 +1,30 @@
-更新逻辑测试 2026/12/27 15:45:30
-共 23 项，通过 23 项，失败 0 项
+更新逻辑测试 2026/12/27 16:20:12
+共 27 项，通过 27 项，失败 0 项
 
 PASS  compareVersions 2.6.6 < 2.6.7
 PASS  compareVersions 2.6.6 == 2.6.6
 PASS  compareVersions 2.10.0 > 2.9.9
 PASS  pickAsset 优先 Setup
 PASS  pickAsset 回退 Portable
-PASS  真实 GitHub 检查  [status=up-to-date current=2.6.7 err=-]
+PASS  pickAsset x64 选 -x64 附件
+PASS  pickAsset ia32 选 -ia32 附件
+PASS  pickAsset x64 不误选 ia32
+PASS  pickAsset 旧版无后缀附件兼容
+PASS  真实 GitHub 检查  [status=up-to-date current=2.6.8 err=-]
 PASS  模拟 feed 发现新版本 9.9.9  [status=available]
 PASS  侧栏更新入口显示  [发现新版本 v9.9.9]
 PASS  更新弹窗内容  [{"title":"软件更新","btn":"立即更新","notes":"更新内容• 新增「在线更新」检查与弹窗进度• 下载自动测速镜像加速，失败自动换源并断点续传• SHA256 完整性校验"}]
-PASS  下载完成（镜像并发/自动换源续传）  [status=downloaded mirrorId=parallel mirrorName=多源并发 · 会断流的镜像 / 快速镜像 / 慢镜像 err= mid={"btn":"正在下载…","meta":"正在测速选择最快的下载源…0% · 0 B / 4.0 MB"}]
+PASS  下载完成（镜像并发/自动换源续传）  [status=downloaded mirrorId=parallel mirrorName=多源并发 · 快速镜像 / 慢镜像 / 会断流的镜像 err= mid={"btn":"立即安装并重启","meta":"下载源：多源并发 · 快速镜像 / 慢镜像 / 会断流的镜像 · SHA256 已校验100%"}]
 PASS  安装包落盘且 SHA256 一致  [size=4194304]
 PASS  弹窗进入「立即安装并重启」
 PASS  安装 dry-run 返回 ok 且文件存在  [status=downloaded]
 PASS  坏摘要 feed 发现新版本
-PASS  SHA256 不匹配被拦截  [status=error err=下载失败：安装包 SHA256 校验失败，已丢弃损坏文件 mirror=parallel sources=["会断流的镜像","快速镜像","慢镜像","失效镜像（不可用）","GitHub 直连（不可用）"] reqs=bytes=2097152-4194303 | bytes=1048576-2097151 | - | bytes=0-262143 | bytes=0-262143 | bytes=0-262143 | bytes=0-262143 | bytes=0-2097151 | bytes=2097152-4194303 | bytes=1048576-2097151]
+PASS  SHA256 不匹配被拦截  [status=error err=下载失败：安装包 SHA256 校验失败，已丢弃损坏文件 mirror=parallel sources=["快速镜像","慢镜像","会断流的镜像","失效镜像（不可用）","GitHub 直连（不可用）"] reqs=bytes=0-262143 | bytes=0-2097151 | bytes=2097152-4194303 | - | bytes=0-262143 | bytes=0-262143 | bytes=0-262143 | bytes=0-262143 | bytes=0-2097151 | bytes=2097152-4194303]
 PASS  校验失败后残留安装包已清理
-PASS  远端 2.6.5 < 本地 2.6.7 → 已是最新  [status=up-to-date]
-PASS  设置页检查更新（真实 GitHub）  [{"status":"已是最新版本 v2.6.7","auto":"已开启","mirror":"已开启"}]
+PASS  远端 2.6.5 < 本地 2.6.8 → 已是最新  [status=up-to-date]
+PASS  设置页检查更新（真实 GitHub）  [{"status":"已是最新版本 v2.6.8","auto":"已开启","mirror":"已开启"}]
 PASS  设置开关默认开启
 PASS  镜像加速开关可关闭  [已关闭]
 PASS  镜像加速开关可恢复  [已开启]
 PASS  渲染层无报错
-PASS  请求日志含 Range 续传  [bytes=0-262143,bytes=0-262143,bytes=0-2097151,bytes=2097152-4194303,bytes=1048576-2097151,-,bytes=0-262143,bytes=0-262143,bytes=0-262143,bytes=0-262143,bytes=0-2097151,bytes=2097152-4194303,bytes=1048576-2097151,-]
+PASS  请求日志含 Range 续传  [bytes=0-262143,bytes=0-262143,bytes=0-262143,bytes=0-262143,bytes=0-2097151,bytes=2097152-4194303,-,bytes=0-262143,bytes=0-262143,bytes=0-262143,bytes=0-262143,bytes=0-2097151,bytes=2097152-4194303,-]

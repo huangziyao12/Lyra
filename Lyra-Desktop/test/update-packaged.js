@@ -75,11 +75,12 @@ module.exports = async function (win, app) {
   try {
     await sleep(400);
     const info = JSON.parse(await run(`lyra.invoke('app:info').then(JSON.stringify)`));
-    check('打包版版本号', info.version === '2.6.7' && !info.isDev, `version=${info.version} isDev=${info.isDev}`);
+    const pkgVer = require('../package.json').version;
+    check('打包版版本号', info.version === pkgVer && !info.isDev, `version=${info.version} isDev=${info.isDev}`);
 
     // 0. 真实 GitHub：应用启动时还没有测试环境变量，手动检查应返回已是最新
     const real = JSON.parse(await run(`lyra.invoke('update:check', true).then(JSON.stringify)`));
-    check('真实 GitHub 检查返回已是最新', real.status === 'up-to-date' && real.currentVersion === '2.6.7', `status=${real.status} err=${real.error || '-'}`);
+    check('真实 GitHub 检查返回已是最新', real.status === 'up-to-date' && real.currentVersion === pkgVer, `status=${real.status} err=${real.error || '-'}`);
 
     // 1. 启动自动检查（6 秒定时器 + LYRA_UPDATE_AUTO=1 绕过 6h 节流）
     process.env.LYRA_UPDATE_API = `${base}/release`;
