@@ -24,29 +24,36 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.min
+import kotlin.math.pow
+import kotlin.random.Random
 
 /**
- * GitHub Releases 在线更新（公开仓库无需 Token）。
+ * 在线更新（Android 2.6.10 提速版）。
  *
- * - 检查：遍历 GitHub Releases 列表（跳过 draft/pre-release 与不带 APK 的纯桌面版发布），
- *        按 tag_name 与当前 versionName 做 semver 比较，取带 .apk 附件的最高版本；
- *         API 直连失败自动走镜像前缀重试。
- * - 下载：先并发测速镜像（ghproxy.net / gh-proxy.com / hk.gh-proxy.com / ghfast.top / ghproxy.cfd）与 GitHub 直连；
- *         大文件（≥2MB）且镜像支持 Range 时按 2MB 分段、最多 4 条连接并发拉取；连接卡住/过慢自动换源续传；
- *         下载完成用 Release 附件的 sha256 digest 校验（若存在），再校验 APK 包名与版本号后调系统安装器。
+ * 检查（从“逐个试”改为“同时赛跑”）：
+ *   - 同时请求 GitHub API 列表 / latest / Release 内的小清单 android-update.json，各走直连 + 多个镜像；
+ *   - 谁先返回有效结果用谁，额外留 0.45 秒收其它结果取最高版本；已是最新时最多多等 2.5 秒。
+ *
+ * 下载（从“平均轮流用所有源”改为“只喂最快的源”）：
+ *   - 并发探测所有源（每源只测 128KB，最多等 3 秒），按实测速度排序；
+ *   - 512KB 分段 + 6 条连接并发，按速度加权挑源：最快的源独占多条连接，慢源/失败源自动降权冷却；
+ *   - 某条连接 4 秒窗口低于 20KB/s 或读超时 6 秒立刻换源、用 Range 从断点续传；
+ *   - 支持新版本附带 CDN 备用地址（清单 urls 字段）；结束时用 Release digest / 清单 sha256 校验。
  */
 object UpdateChecker {
     private const val REPO = "huangziyao12/Lyra"
     private const val API_LIST_URL = "https://api.github.com/repos/$REPO/releases?per_page=30"
     private const val API_URL = "https://api.github.com/repos/$REPO/releases/latest"
+    private const val MANIFEST_URL = "https://github.com/$REPO/releases/latest/download/android-update.json"
     private const val RELEASE_PAGE = "https://github.com/$REPO/releases/latest"
-    private const val UA = "Lyra-Android-Updater/1.0"
+    private const val UA = "Lyra-Android-Updater/2.0"
 
     private val MIRRORS = listOf(
         "https://ghproxy.net/" to "ghproxy.net",
@@ -56,11 +63,12 @@ object UpdateChecker {
         "https://ghproxy.cfd/" to "ghproxy.cfd",
     )
 
-    private const val PROBE_BYTES = 262144
-    private const val PARALLEL_CHUNK = 2L * 1024 * 1024
-    private const val PARALLEL_CONNS = 4
-    private const val CHUNK_MIN_SPEED = 32L * 1024 // 单连接持续 10 秒低于 32KB/s → 换源
-    private const val CHUNK_STALL_MS = 15_000
+    private const val PROBE_BYTES = 131072
+    private const val PROBE_WINDOW_MS = 3000L
+    private const val PARALLEL_CHUNK = 512L * 1024
+    private const val PARALLEL_CONNS = 6
+    private const val CHUNK_MIN_SPEED = 20L * 1024 // 单连接 4 秒窗口低于 20KB/s → 判定过慢换源
+    private const val CHUNK_STALL_MS = 6_000
 
     private val worker = Executors.newSingleThreadExecutor()
     private val pool = Executors.newCachedThreadPool()
@@ -81,6 +89,7 @@ object UpdateChecker {
         val assetUrl: String,
         val size: Long,
         val sha256: String,
+        val altUrls: List<String> = emptyList(),
     )
 
     private data class Source(
@@ -93,6 +102,8 @@ object UpdateChecker {
         val speed: Long = 0L,
         val ok: Boolean = false,
     )
+
+    private data class CheckOutcome(val valid: Boolean, val info: UpdateInfo?)
 
     /* ------------------------------ 检查更新 ------------------------------ */
 
@@ -119,43 +130,79 @@ object UpdateChecker {
         }
     }
 
+    /** 所有检查地址并发请求，先到先得，短暂收尾取最高版本。 */
     private fun findUpdate(context: Context): UpdateInfo? {
         val current = currentVersion(context)
-        val urls = ArrayList<String>()
+        val urls = LinkedHashSet<String>()
         urls.add(API_LIST_URL)
-        for ((prefix, _) in MIRRORS) urls.add(prefix + API_LIST_URL)
-        var lastErr: Exception? = null
-        var releases: JSONArray? = null
+        urls.add(API_URL)
+        urls.add(MANIFEST_URL)
+        for ((prefix, _) in MIRRORS) {
+            urls.add(prefix + API_LIST_URL)
+            urls.add(prefix + API_URL)
+            urls.add(prefix + MANIFEST_URL)
+        }
+        val queue = LinkedBlockingQueue<CheckOutcome>()
+        val latch = CountDownLatch(urls.size)
         for (u in urls) {
-            try {
-                val arr = JSONArray(getText(u))
-                if (arr.length() > 0) {
-                    releases = arr
-                    break
-                }
-            } catch (e: Exception) {
-                lastErr = e
-            }
-        }
-        // 列表接口整体不可用时退回 latest 单个 Release
-        if (releases == null) {
-            val single = ArrayList<String>()
-            single.add(API_URL)
-            for ((prefix, _) in MIRRORS) single.add(prefix + API_URL)
-            for (u in single) {
+            pool.execute {
                 try {
-                    val obj = JSONObject(getText(u))
-                    if (obj.optString("tag_name").isNotBlank()) {
-                        releases = JSONArray().put(obj)
-                        break
+                    val text = getTextFast(u)
+                    val info = when {
+                        u.endsWith("android-update.json") -> parseManifest(text, current)
+                        u.endsWith("?per_page=30") -> parseReleases(text, current)
+                        else -> parseSingleRelease(text, current)
                     }
-                } catch (e: Exception) {
-                    lastErr = e
+                    queue.offer(CheckOutcome(true, info))
+                } catch (_: Throwable) {
+                    queue.offer(CheckOutcome(false, null))
+                } finally {
+                    latch.countDown()
                 }
             }
         }
-        val list = releases ?: throw (lastErr ?: IllegalStateException("网络异常"))
+        val start = System.currentTimeMillis()
+        var firstValidAt = 0L
+        var best: UpdateInfo? = null
+        var gotValid = 0
+        while (true) {
+            val now = System.currentTimeMillis()
+            val grace = if (best != null) 450L else 2500L
+            if (firstValidAt > 0L && (now - firstValidAt >= grace || latch.count == 0L)) break
+            if (now - start >= 16_000L) break
+            val waitMs = if (firstValidAt > 0L) {
+                (grace - (now - firstValidAt)).coerceIn(1L, 300L)
+            } else {
+                500L
+            }
+            val r = queue.poll(waitMs, TimeUnit.MILLISECONDS)
+            if (r != null && r.valid) {
+                gotValid++
+                if (firstValidAt == 0L) firstValidAt = System.currentTimeMillis()
+                val info = r.info
+                if (info != null && (best == null || compareVersion(info.version, best.version) > 0)) {
+                    best = info
+                }
+                // 清单/接口已经给出结果，若已经收到足够多的有效响应可直接结束
+                if (gotValid >= 2 && best != null) break
+            }
+        }
+        return best
+    }
 
+    /** api.github.com/releases 列表 JSON。 */
+    private fun parseReleases(text: String, current: String): UpdateInfo? {
+        return parseReleaseArray(JSONArray(text), current)
+    }
+
+    /** api.github.com/releases/latest 单个 Release JSON。 */
+    private fun parseSingleRelease(text: String, current: String): UpdateInfo? {
+        val obj = JSONObject(text)
+        if (obj.optString("tag_name").isBlank()) error("无效响应")
+        return parseReleaseArray(JSONArray().put(obj), current)
+    }
+
+    private fun parseReleaseArray(list: JSONArray, current: String): UpdateInfo? {
         // 从新到旧遍历所有正式 Release：桌面端更新版本可能不带 APK，跳过它们，找带 .apk 附件的最高版本
         var bestInfo: UpdateInfo? = null
         var bestVer = ""
@@ -205,6 +252,37 @@ object UpdateChecker {
         return bestInfo
     }
 
+    /** Release 附件 android-update.json（每次发版同步上传的小清单）。 */
+    private fun parseManifest(text: String, current: String): UpdateInfo? {
+        val o = JSONObject(text)
+        val version = o.optString("version").trim().trimStart('v', 'V')
+        if (version.isBlank()) error("清单无效")
+        val tag = o.optString("tag").trim().ifBlank { "v$version" }
+        val assetName = o.optString("assetName").trim().ifBlank { "Lyra-$version.apk" }
+        val pageUrl = o.optString("pageUrl").trim().ifBlank { "https://github.com/$REPO/releases/tag/$tag" }
+        val urls = ArrayList<String>()
+        val arr = o.optJSONArray("urls")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i).trim()
+                if (s.startsWith("http")) urls.add(s)
+            }
+        }
+        if (compareVersion(version, current) <= 0) return null
+        return UpdateInfo(
+            version = version,
+            tag = tag,
+            name = o.optString("name", "Lyra $version"),
+            notes = o.optString("notes", ""),
+            pageUrl = pageUrl,
+            assetName = assetName,
+            assetUrl = "https://github.com/$REPO/releases/download/$tag/$assetName",
+            size = o.optLong("size", 0L),
+            sha256 = o.optString("sha256").trim().lowercase(),
+            altUrls = urls,
+        )
+    }
+
     private fun showUpdateDialog(activity: Activity, info: UpdateInfo) {
         val sizeText = if (info.size > 0) "安装包 ${fmtBytes(info.size)}" else ""
         val notes = info.notes.trim().lineSequence()
@@ -231,7 +309,7 @@ object UpdateChecker {
     private fun downloadAndInstall(activity: Activity, info: UpdateInfo) {
         val progress = AlertDialog.Builder(activity)
             .setTitle("正在下载 v${info.version}")
-            .setMessage("正在测速选择最快的下载源…")
+            .setMessage("正在连接最快的下载节点…")
             .setCancelable(false)
             .create()
         progress.show()
@@ -261,7 +339,7 @@ object UpdateChecker {
         for (file in targets) {
             if (isValidUpdate(context, file, info)) return file
         }
-        val sources = pickSources(buildSources(info.assetUrl))
+        val sources = pickSources(buildSources(info))
         var lastError: Exception? = null
         for (target in targets) {
             try {
@@ -282,9 +360,10 @@ object UpdateChecker {
         val part = File(target.parentFile, target.name + ".part")
         if (part.exists()) part.delete()
         val total = info.size
-        val ranged = sources.filter { it.ok && it.ranged }
+        val okSources = sources.filter { it.ok }
+        val ranged = okSources.filter { it.ranged }
         var lastErr: Exception? = null
-        if (total >= 2L * 1024 * 1024 && ranged.isNotEmpty()) {
+        if (total >= 1024L * 1024 && ranged.isNotEmpty()) {
             try {
                 downloadParallel(part, total, ranged, onProgress)
                 verifyAndCommit(info, part, target)
@@ -298,7 +377,52 @@ object UpdateChecker {
         verifyAndCommit(info, part, target)
     }
 
-    /** 多源分段并发：2MB 一段、最多 4 条连接，失败/过慢自动换源并用 Range 从断点续传。 */
+    /** 按速度加权挑选下载源的计分板：快源权重高，失败/过慢的源立刻降权并冷却 4 秒。 */
+    private class ScoreBoard(private val speeds: List<Double>) {
+        private val scores = DoubleArray(speeds.size) { speeds[it].coerceAtLeast(1024.0) }
+        private val blockedUntil = LongArray(speeds.size)
+
+        @Synchronized
+        fun pick(): Int {
+            val now = System.currentTimeMillis()
+            var total = 0.0
+            val weights = DoubleArray(scores.size)
+            for (i in scores.indices) {
+                val w = if (blockedUntil[i] <= now) scores[i].pow(1.3) else 0.0
+                weights[i] = w
+                total += w
+            }
+            if (total <= 0.0) {
+                // 全部在冷却：放行分数最高的源
+                var best = 0
+                for (i in scores.indices) if (scores[i] > scores[best]) best = i
+                blockedUntil[best] = 0L
+                return best
+            }
+            var r = Random.nextDouble() * total
+            for (i in weights.indices) {
+                r -= weights[i]
+                if (r <= 0.0) return i
+            }
+            return scores.indices.maxByOrNull { scores[it] } ?: 0
+        }
+
+        @Synchronized
+        fun reward(i: Int, speed: Double) {
+            if (speed > 0) {
+                scores[i] = scores[i] * 0.6 + speed * 0.4
+                blockedUntil[i] = 0L
+            }
+        }
+
+        @Synchronized
+        fun penalize(i: Int) {
+            scores[i] = (scores[i] * 0.1).coerceAtLeast(1.0)
+            blockedUntil[i] = System.currentTimeMillis() + 4_000L
+        }
+    }
+
+    /** 多连接并发分段：512KB 一段、6 条连接，按综合速度（探测 + 实时）加权分配，断点续传。 */
     private fun downloadParallel(part: File, total: Long, ranged: List<Source>, onProgress: (String) -> Unit) {
         val chunks = ArrayList<LongArray>()
         var s = 0L
@@ -313,8 +437,8 @@ object UpdateChecker {
         val failed = AtomicBoolean(false)
         val firstErr = AtomicReference<Throwable?>(null)
         val cursor = AtomicInteger(0)
-        val rr = AtomicInteger(0)
-        val names = ranged.take(3).joinToString(" / ") { it.name }
+        val board = ScoreBoard(ranged.map { it.speed.toDouble() })
+        val topNames = ranged.take(2).joinToString(" / ") { it.name }
         val lock = Any()
         var lastEmit = 0L
         var lastBytes = 0L
@@ -322,7 +446,7 @@ object UpdateChecker {
         val emit = { force: Boolean ->
             val now = System.currentTimeMillis()
             synchronized(lock) {
-                if (force || now - lastEmit >= 250 || received.get() >= total) {
+                if (force || now - lastEmit >= 200 || received.get() >= total) {
                     val dt = (now - lastTime).coerceAtLeast(1L)
                     val bytes = received.get()
                     val speed = (bytes - lastBytes) * 1000 / dt
@@ -330,7 +454,7 @@ object UpdateChecker {
                     lastBytes = bytes
                     lastTime = now
                     val pct = if (total > 0) (bytes * 100 / total).coerceAtMost(99L) else 0L
-                    onProgress("多源并发 · $names\n$pct%  ${fmtBytes(bytes)} / ${fmtBytes(total)}  ${fmtBytes(speed)}/s")
+                    onProgress("极速下载 · $topNames\n$pct%  ${fmtBytes(bytes)} / ${fmtBytes(total)}  ${fmtBytes(speed)}/s")
                 }
             }
         }
@@ -341,12 +465,15 @@ object UpdateChecker {
                 val chunk = chunks[idx]
                 try {
                     var tries = 0
-                    val maxTries = maxOf(6, ranged.size * 3)
+                    val maxTries = 8
                     var lastErr: Throwable? = null
                     while (chunk[0] + chunk[2] < chunk[1] && tries < maxTries) {
                         if (failed.get()) return@Runnable
-                        val src = ranged[rr.getAndIncrement() % ranged.size]
+                        val si = board.pick()
+                        val src = ranged[si]
                         val from = chunk[0] + chunk[2]
+                        val before = chunk[2]
+                        val t0 = System.currentTimeMillis()
                         try {
                             fetchChunk(src.url, from, chunk[1] - 1) { buf, n, pos ->
                                 synchronized(raf) {
@@ -357,8 +484,17 @@ object UpdateChecker {
                                 received.addAndGet(n.toLong())
                                 emit(false)
                             }
+                            val dt = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+                            board.reward(si, (chunk[2] - before) * 1000.0 / dt)
                         } catch (e: Throwable) {
                             lastErr = e
+                            if (chunk[2] > before) {
+                                // 中途断流：已收到的部分有效，按实际速率降权后换源续传
+                                val dt = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+                                board.penalize(si)
+                            } else {
+                                board.penalize(si)
+                            }
                         }
                         tries++
                     }
@@ -385,14 +521,15 @@ object UpdateChecker {
         }
     }
 
-    /** 下载单个分段 [start, end]（闭区间），206 才有效；返回时已收完。失败抛异常，由上层换源续传。 */
+    /** 下载单个分段 [start, end]（闭区间），206 才有效；返回时已收完。失败/过慢抛异常，由上层换源续传。 */
     private fun fetchChunk(url: String, start: Long, end: Long, onData: (ByteArray, Int, Long) -> Unit) {
         var conn: HttpURLConnection? = null
+        var ok = false
         try {
             conn = openWithRedirect(
                 url,
-                mapOf("Range" to "bytes=$start-$end", "Accept" to "*/*"),
-                connectMs = 10_000,
+                mapOf("Range" to "bytes=$start-$end", "Accept" to "*/*", "Accept-Encoding" to "identity"),
+                connectMs = 5_000,
                 readMs = CHUNK_STALL_MS,
             )
             val code = conn.responseCode
@@ -413,7 +550,7 @@ object UpdateChecker {
                     onData(buf, n, pos)
                     pos += n
                     val now = System.currentTimeMillis()
-                    if (now - winStart >= 10_000) {
+                    if (now - winStart >= 4_000) {
                         val speed = (pos - winBytes) * 1000 / (now - winStart)
                         winStart = now
                         winBytes = pos
@@ -422,8 +559,10 @@ object UpdateChecker {
                 }
             }
             if (pos <= end) error("连接提前结束")
+            ok = true
         } finally {
-            runCatching { conn?.disconnect() }
+            // 成功时不断开，让 HttpURLConnection 把连接放回池里复用，省去每个分段重新握手
+            if (!ok) runCatching { conn?.disconnect() }
         }
     }
 
@@ -441,7 +580,8 @@ object UpdateChecker {
         var lastEmit = 0L
         var winBytes = 0L
         var winTime = System.currentTimeMillis()
-        for (src in sources) {
+        val ordered = sources.filter { it.ok } + sources.filter { !it.ok }
+        for (src in ordered) {
             var tries = 0
             while (tries < 2) {
                 tries++
@@ -451,7 +591,7 @@ object UpdateChecker {
                     val headers = HashMap<String, String>()
                     headers["Accept"] = "*/*"
                     if (have > 0 && src.ranged) headers["Range"] = "bytes=$have-"
-                    conn = openWithRedirect(src.url, headers, connectMs = 12_000, readMs = 25_000)
+                    conn = openWithRedirect(src.url, headers, connectMs = 5_000, readMs = 12_000)
                     val code = conn.responseCode
                     if (code != 200 && code != 206) error("HTTP $code")
                     var pos = if (code == 206) have else 0L
@@ -513,21 +653,36 @@ object UpdateChecker {
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
-    /* ------------------------------ 镜像测速 ------------------------------ */
+    /* ------------------------------ 下载源构建 / 测速 ------------------------------ */
 
-    private fun buildSources(assetUrl: String): List<Source> {
+    private fun buildSources(info: UpdateInfo): List<Source> {
+        val list = ArrayList<Source>()
+        val seen = HashSet<String>()
+        fun add(src: Source) {
+            if (seen.add(src.url)) list.add(src)
+        }
+        for ((i, u) in info.altUrls.withIndex()) {
+            val host = runCatching { URI(u).host.orEmpty() }.getOrDefault("").removePrefix("www.")
+            val label = when {
+                host.contains("jsdelivr") -> "jsDelivr CDN"
+                host.contains("github") -> "GitHub 直连"
+                host.isNotBlank() -> host
+                else -> "CDN-$i"
+            }
+            add(Source("alt$i", label, u, !host.contains("github")))
+        }
+        val assetUrl = info.assetUrl
         val host = runCatching { URI(assetUrl).host.orEmpty().lowercase() }.getOrDefault("")
         val isGithub = host == "github.com" || host.endsWith(".github.com") || host.endsWith(".githubusercontent.com")
-        val direct = Source("direct", "GitHub 直连", assetUrl, false)
-        if (!isGithub) return listOf(direct)
-        val list = ArrayList<Source>()
-        for ((prefix, name) in MIRRORS) list.add(Source(prefix.trimEnd('/'), name, prefix + assetUrl, true))
-        list.add(direct)
+        if (isGithub) {
+            for ((prefix, name) in MIRRORS) add(Source(prefix.trimEnd('/'), name, prefix + assetUrl, true))
+        }
+        if (assetUrl.startsWith("http")) add(Source("direct", "GitHub 直连", assetUrl, false))
         return list
     }
 
     private fun pickSources(all: List<Source>): List<Source> {
-        if (all.size == 1) return all
+        if (all.size <= 1) return all
         val probed = arrayOfNulls<Source>(all.size)
         val latch = CountDownLatch(all.size)
         for ((i, s) in all.withIndex()) {
@@ -536,11 +691,18 @@ object UpdateChecker {
                 latch.countDown()
             }
         }
-        runCatching { latch.await(9500, TimeUnit.MILLISECONDS) }
+        // 最多等 3 秒：快的源此时早已测完，慢的源直接按不可用处理，不拖慢整体
+        runCatching { latch.await(PROBE_WINDOW_MS, TimeUnit.MILLISECONDS) }
         val results = all.mapIndexed { i, s -> probed[i] ?: s.copy(ok = false) }
         val ok = results.filter { it.ok }.sortedByDescending {
             // 吞吐优先，直连打 0.45 折（同等速度优先镜像），首字节延迟轻微惩罚
             (if (it.mirror) it.speed.toDouble() else it.speed * 0.45) - it.ttfbMs * 500.0
+        }
+        // 丢掉明显慢于最快源（<15%）的源，避免把连接浪费在慢源上；但保留至少 1 个
+        if (ok.size > 1) {
+            val fastest = ok.first().speed.coerceAtLeast(1L)
+            val kept = ok.filter { it.speed * 100 >= fastest * 15 }
+            if (kept.isNotEmpty()) return kept + results.filter { !it.ok }
         }
         return ok + results.filter { !it.ok }
     }
@@ -551,9 +713,9 @@ object UpdateChecker {
         try {
             conn = openWithRedirect(
                 src.url,
-                mapOf("Range" to "bytes=0-${PROBE_BYTES - 1}", "Accept" to "*/*"),
-                connectMs = 6_000,
-                readMs = 8_000,
+                mapOf("Range" to "bytes=0-${PROBE_BYTES - 1}", "Accept" to "*/*", "Accept-Encoding" to "identity"),
+                connectMs = 4_000,
+                readMs = 5_000,
             )
             val code = conn.responseCode
             if (code != 200 && code != 206) return src.copy(ok = false)
@@ -724,8 +886,8 @@ object UpdateChecker {
         else -> "$b B"
     }
 
-    private fun getText(url: String): String {
-        val conn = openWithRedirect(url, mapOf("Accept" to "application/vnd.github+json"), connectMs = 8_000, readMs = 12_000)
+    private fun getTextFast(url: String): String {
+        val conn = openWithRedirect(url, mapOf("Accept" to "*/*"), connectMs = 4_000, readMs = 6_000)
         return try {
             val code = conn.responseCode
             if (code !in 200..299) error("HTTP $code")
