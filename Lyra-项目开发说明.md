@@ -7,7 +7,7 @@ Lyra 是一个原生 Android 网易云音乐第三方客户端：
 - 应用名：**Lyra**（原云听）
 - 包名：`com.yunting.app`
 - 下载目录：`Download/云听`
-- 当前版本：`2.6.6`（versionCode 66）
+- 当前版本：`2.6.7`（versionCode 67）
 - 语言：Kotlin
 - UI：Android 平台 View / LinearLayout / ListView / 自定义 View，不使用 Compose 作为页面框架
 - 播放：Media3 ExoPlayer + 系统 MediaPlayer 双内核
@@ -186,15 +186,15 @@ YunTing/
 
 - `UpdateChecker.kt`
   - 启动时自动检查，设置页也可手动检查
-  - 蓝奏云分享页入口：
-    - `https://caonimabi1145.lanzoub.com/b00jfsb8oh`
-    - 密码 `23l5`
-  - 使用桌面浏览器 UA，模拟普通下载链路
-  - 解析分享页动态变量名、密码文件列表、文件页 iframe、`downprocess` 接口
-  - 处理 CDN 的 `acw_sc__v2` JavaScript 校验
-  - 文件名按 `Lyra-x.y.z.apk` 版本比较
-  - APK 保存到 `Download/云听/`
+  - 更新源：GitHub 公开仓库 `huangziyao12/Lyra` 的 `releases/latest`
+    - API：`https://api.github.com/repos/huangziyao12/Lyra/releases/latest`（失败自动走镜像前缀重试）
+    - 附件按 `Lyra-x.y.z.apk` 匹配，版本取附件名或 tag，与当前版本做 semver 比较
+  - 下载前并发探测镜像（`ghproxy.net`、`gh-proxy.com`、`hk.gh-proxy.com`、`ghfast.top`、`ghproxy.cfd`）与 GitHub 直连：每源采样 256KB
+  - ≥2MB 且源支持 Range 时 2MB 分段、最多 4 连接并发，持续 10 秒低于 32KB/s 或卡住 15 秒即换源续传；失败降级为单线程逐源续传
+  - 下载完成按 Release 附件的 `sha256:` digest 校验（若存在），再校验 APK 包名与版本号
+  - APK 保存到 `Download/云听/Lyra-x.y.z.apk`（先写 `.part`，完成后改名）
   - 已存在有效同版本 APK 则复用，不重复下载
+  - 发现新版本的弹窗带更新说明与「发布页」入口
   - 系统安装器或第三方分享安装两种模式
   - 从未知来源设置页返回时自动继续安装
 
@@ -345,27 +345,28 @@ Android DownloadManager 本身没有公开的暂停/继续方法，项目里的�
 在 `UpdateChecker.kt` 中：
 
 ```kotlin
-BASE = "https://caonimabi1145.lanzoub.com"
-FOLDER = "/b00jfsb8oh"
-PASSWORD = "23l5"
+REPO = "huangziyao12/Lyra"
+API_URL = "https://api.github.com/repos/$REPO/releases/latest"
+MIRRORS = [ghproxy.net, gh-proxy.com, hk.gh-proxy.com, ghfast.top, ghproxy.cfd]
 ```
 
-如果发布地址或密码变化，需要同步修改这三处。
+换仓库时改 `REPO` 即可；镜像表可按需增删（前缀直接拼在原下载链接前）。
 
-### 解析链路
+### 检查与下载链路
 
-1. 获取蓝奏云分享页
-2. 解析页面随机变量名 `t` / `k`，而不是写死变量名
-3. 用密码 POST `filemoreajax.php` 取文件列表
-4. 匹配 `Lyra-x.y.z.apk` 并比较版本
-5. 取文件页 iframe
-6. 解析 `ajaxfiles.php` 的 `downprocess`
-7. 处理 CDN 返回的 `acw_sc__v2` 校验
-8. 下载 APK
-9. 校验包名和版本
-10. 保存到 `Download/云听/Lyra-x.y.z.apk`
-11. 复用已有有效安装包
-12. 直接交给系统安装器，或按设置分享给第三方安装器
+1. GET `API_URL` 取最新 Release（公开仓库无需 Token；直连失败依次经镜像前缀重试）
+2. `tag_name` 去 `v` 前缀与当前 versionName 比较，不大于当前则结束（手动检查提示已是最新）
+3. 在 `assets` 里选 `.apk` 附件（`Lyra-x.y.z.apk` 优先，多附件取版本最高），记下 `browser_download_url`、`size`、`digest`
+4. 弹出更新弹窗：当前版本 → 最新版本、安装包大小、更新说明前 6 行
+5. 并发探测各镜像与 GitHub 直连（Range `bytes=0-262143`，超时 6~8 秒），按「吞吐量（直连×0.45）− 首字节延迟惩罚」排序
+6. ≥2MB 且存在支持 Range（206）的源：2MB 分段、最多 4 线程并发；每段失败/过慢换下一个源并用 Range 从已收字节续传；整体失败降级单线程逐源续传
+7. 写入 `<目标>.part`，完成后校验大小、SHA256（与 Release 附件 digest 比对）、APK 包名和 versionName
+8. 改名保存到 `Download/云听/Lyra-x.y.z.apk`（公共目录不可写时落到应用缓存 `updates/`）
+9. 复用已有有效安装包；直接交给系统安装器，或按设置分享给第三方安装器
+
+### 自动构建
+
+`Lyra/ci/android-build.yml`（复制到仓库 `.github/workflows/` 并在 GitHub 网页启用，需 token 带 `workflow` 权限）：推送 `Lyra/**` 或手动触发时用 Gradle 8.9 + JDK 17 构建 `assembleRelease`（固定签名 `keystore/lyra.p12`），上传 artifact；推送 `v*` 标签时把 `Lyra-<版本>.apk` 附到对应 GitHub Release。发新版流程：改 `app/build.gradle.kts` 的 versionCode/versionName → 提交推送 → 打标签 `vX.Y.Z` 推送。
 
 ### 安装授权
 
@@ -417,10 +418,10 @@ PASSWORD = "23l5"
 
 ### 自动更新检查失败
 
-- 蓝奏云分享页或密码变更
-- 网络无法访问蓝奏云/CDN
-- 分享页结构或校验发生变化
-- 版本号格式不是 `Lyra-x.y.z.apk`
+- `api.github.com` 或全部镜像不可达
+- 最新 Release 没有 `.apk` 附件
+- 附件名不是 `Lyra-x.y.z.apk` 且 tag 不带版本号
+- Release 附件的 `digest` 与下载文件不一致（网络劫持或文件损坏会自动丢弃）
 
 ### 听歌识曲没结果
 
@@ -432,7 +433,7 @@ PASSWORD = "23l5"
 ## 12. 安全与发布注意
 
 - 不要把登录 Cookie、手机号、验证码写进源码或提交到公开仓库
-- 当前更新入口密码和蓝奏云地址是硬编码在源码中的
-- 当前调试安装包使用本机调试签名；换签名后系统会提示签名冲突，需要卸载旧版
+- 发布版使用仓库内固定签名 `keystore/lyra.p12`（公开口令 `lyra123456`），换签名后系统会提示签名冲突，需要卸载旧版
+- 2.6.6 及更早的旧安装包如果是其它签名，首次升级到 2.6.7 需先卸载旧版；之后可自动覆盖升级
 - 网易云非官方接口可能随时变更，接口变更导致的功能失效不属于本工程可控制范围
 - 仅用于个人学习与试听，不用于商业分发
