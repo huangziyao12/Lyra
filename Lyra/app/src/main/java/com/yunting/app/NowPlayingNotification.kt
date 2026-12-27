@@ -48,13 +48,15 @@ object NowPlayingNotification {
             flags(),
         )
 
-    private fun serviceIntent(context: Context, action: String, requestCode: Int): PendingIntent =
-        PendingIntent.getService(
-            context,
-            requestCode,
-            Intent(context, PlaybackService::class.java).setAction(action),
-            flags(),
-        )
+    private fun serviceIntent(context: Context, action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(context, PlaybackService::class.java).setAction(action)
+        // Android 8.0+ 用 getForegroundService 拉起，后台点通知按钮不会被后台启动限制拦下
+        return if (Build.VERSION.SDK_INT >= 26) {
+            PendingIntent.getForegroundService(context, requestCode, intent, flags())
+        } else {
+            PendingIntent.getService(context, requestCode, intent, flags())
+        }
+    }
 
     fun build(context: Context): Notification {
         ensureChannel(context)

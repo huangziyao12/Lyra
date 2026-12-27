@@ -5,15 +5,13 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.media.MediaMetadata
-import android.media.MediaPlayer
-import android.net.Uri
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.ParcelFileDescriptor
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -35,8 +33,18 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
-data class LocalSource(val uri: android.net.Uri, val qualityKey: String, val name: String = "")
+data class LocalSource(val uri: Uri, val qualityKey: String, val name: String = "")
 
+/**
+ * 统一的播放控制器（2.6.9 重构）：
+ *
+ * - 只保留 ExoPlayer 一个播放引擎，去掉 MediaPlayer 双内核来回回退；
+ * - 播放流程固定为一条链：取音源（本地/网络，失败重试 1 次）→ 装载 → READY / 出错重试 → 降音质；
+ * - 每次 load() 递增 generation，所有异步回调（取 URL、超时、播放器事件）都先核对 generation；
+ * - toggle()/start() 在加载中只改变播放意图，不再重复触发 load()；
+ * - 加载超过 20 秒自动按“刷新音源重试 → 降音质”处理，不再无限卡在缓冲；
+ * - 音频会话/音效只在 Android 10+ 启用（Android 8.x 上自定义 session + Equalizer 会导致偶发无声/起播失败）。
+ */
 @androidx.annotation.OptIn(UnstableApi::class)
 object PlayerController {
     interface Listener {
@@ -47,17 +55,30 @@ object PlayerController {
         fun onQueueChanged() {}
     }
 
+    private enum class Phase { IDLE, LOADING, READY, ERROR }
+
+    private const val PREPARE_TIMEOUT_MS = 20_000L
+    private const val TICK_MS = 450L
+    private const val EFFECTS_MIN_SDK = 29
+
     private lateinit var context: Context
     private val main = Handler(Looper.getMainLooper())
     private val fetchExecutor = Executors.newFixedThreadPool(2)
     private val prefetchExecutor = Executors.newSingleThreadExecutor()
+    private val lyricsExecutor = Executors.newSingleThreadExecutor()
     private val urlCache = HashMap<String, SongUrl>()
     private val listeners = CopyOnWriteArrayList<Listener>()
-    private var exo: ExoPlayer? = null
-    private var legacyPlayer: MediaPlayer? = null
-    private var usingLegacy = false
-    private var legacyTimeout: Runnable? = null
     private val localSources = HashMap<Long, LocalSource>()
+
+    private val queueList = ArrayList<Song>()
+    val queue: List<Song>
+        get() = queueList
+    var index: Int = -1
+        private set
+    val current: Song?
+        get() = queue.getOrNull(index)
+
+    private var exo: ExoPlayer? = null
     private var audioCache: SimpleCache? = null
     private var mediaSession: MediaSession? = null
     var sessionToken: MediaSession.Token? = null
@@ -69,28 +90,27 @@ object PlayerController {
         private set
     private var lyricLines: List<LyricLine> = emptyList()
     private var lyricIndex = -1
-    private val lyricsExecutor = Executors.newSingleThreadExecutor()
-    private var lastSessionUpdate = 0L
+
+    /** 播放状态机，只在主线程读写。 */
+    private var phase = Phase.IDLE
+    /** 每次 load() 递增；所有异步回调先核对，避免旧请求覆盖新歌。 */
+    @Volatile
     private var generation = 0
-    private var pendingSeek = 0L
-    private var lastRequestedQuality = ""
+    /** 用户意图：想播放（true）还是暂停（false）。 */
+    private var wantPlay = false
     private var lastAutoPlay = true
-    private var mediaPrepared = false
-    private var lastPersist = 0L
-    private var restoredAutoPlay = false
+    private var lastRequestedQuality = ""
+    /** 本轮 load 是否已经做过一次“刷新音源重试”。 */
+    private var retriedCurrentLoad = false
+    private var prepareTimeout: Runnable? = null
+    private var hifiProxy: HifiStreamProxy? = null
+    private var hifiProxyFallbackFor = 0L
     private var lastHistorySongId = 0L
     private var playbackStartedAt = 0L
     private var lastAutoNextAt = 0L
-    var currentPlaylistId: Long = 0L
-        private set
-
-    private val queueList = ArrayList<Song>()
-    val queue: List<Song>
-        get() = queueList
-    var index: Int = -1
-        private set
-    val current: Song?
-        get() = queue.getOrNull(index)
+    private var lastSessionUpdate = 0L
+    private var lastPersist = 0L
+    private var restoredAutoPlay = false
 
     var isPlaying: Boolean = false
         private set
@@ -110,35 +130,39 @@ object PlayerController {
         private set
     var playbackSpeed: Float = 1f
         private set
+    var currentPlaylistId: Long = 0L
+        private set
 
     val qualityText: String
         get() = if (trial) "试听" else qualityLabel(actualQuality.ifBlank { Store.quality })
 
-    @androidx.annotation.OptIn(UnstableApi::class)
+    /* ------------------------------ 初始化 ------------------------------ */
+
     fun init(appContext: Context) {
         if (::context.isInitialized) return
         context = appContext.applicationContext
         playMode = Store.playMode
         playbackSpeed = Store.playbackSpeed
+
         val attrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
         val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("Mozilla/5.0 (Linux; Android) YunTing/1.4.0")
+            .setUserAgent("Mozilla/5.0 (Linux; Android) YunTing/2.6.9")
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
+            .setConnectTimeoutMs(12_000)
             .setReadTimeoutMs(20_000)
         val upstream = DefaultDataSource.Factory(context, httpFactory)
+
         val cache = runCatching {
             SimpleCache(
-                java.io.File(context.cacheDir, "yunting_audio"),
+                File(context.cacheDir, "yunting_audio"),
                 LeastRecentlyUsedCacheEvictor(256L * 1024 * 1024),
             )
         }.getOrNull()
         audioCache = cache
-        // Android 8.x 的 Media3 缓存数据源在部分高解析 FLAC 流上会失败；
-        // 8.x 直接走网络（已下载文件仍优先本地），9+ 使用缓存。
+        // Android 8.x 的 Media3 缓存数据源在部分高解析 FLAC 流上会失败；8.x 直接走网络（已下载文件仍优先本地），9+ 使用缓存。
         val dataFactory: DataSource.Factory = if (cache != null && Build.VERSION.SDK_INT >= 28) {
             CacheDataSource.Factory()
                 .setCache(cache)
@@ -147,27 +171,34 @@ object PlayerController {
         } else {
             upstream
         }
+
         exo = ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataFactory))
             .setLoadControl(
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(20_000, 80_000, 2_000, 5_000)
+                    .setBufferDurationsMs(20_000, 60_000, 2_000, 4_000)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build(),
             )
             .build().apply {
-            setAudioAttributes(attrs, true)
-            setHandleAudioBecomingNoisy(true)
-            setWakeMode(C.WAKE_MODE_NETWORK)
-            addListener(playerListener)
+                setAudioAttributes(attrs, true)      // 自动处理音频焦点：来电/其他应用播放时暂停并恢复
+                setHandleAudioBecomingNoisy(true)    // 拔耳机自动暂停
+                setWakeMode(C.WAKE_MODE_NETWORK)
+                setPlaybackSpeed(playbackSpeed)
+                addListener(playerListener)
+            }
+
+        // 音效挂在自定义音频会话上；Android 8.x 上强制指定 session + Equalizer 会导致 AudioTrack 起播失败/无声，
+        // 因此只在 Android 10+ 启用，8.x 使用 ExoPlayer 默认音频会话。
+        if (Build.VERSION.SDK_INT >= EFFECTS_MIN_SDK) {
+            runCatching {
+                val audioManager = context.getSystemService(android.media.AudioManager::class.java)
+                val audioSession = audioManager.generateAudioSessionId()
+                exo?.setAudioSessionId(audioSession)
+                SoundEffects.init(context, audioSession)
+            }
         }
-        exo?.setPlaybackSpeed(playbackSpeed)
-        runCatching {
-            val audioManager = context.getSystemService(android.media.AudioManager::class.java)
-            val audioSession = audioManager.generateAudioSessionId()
-            exo?.setAudioSessionId(audioSession)
-            SoundEffects.init(context, audioSession)
-        }
+
         val session = MediaSession(context, "YunTing").apply {
             setFlags(
                 MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or
@@ -187,7 +218,7 @@ object PlayerController {
         mediaSession = session
         sessionToken = session.sessionToken
         restoreSession()
-        main.postDelayed(ticker, 400)
+        main.postDelayed(ticker, TICK_MS)
     }
 
     fun addListener(listener: Listener) {
@@ -212,10 +243,15 @@ object PlayerController {
         for (l in listeners) runCatching { l.onProgress() }
     }
 
+    private fun notifyQueueChanged() {
+        for (l in listeners) runCatching { l.onQueueChanged() }
+    }
+
     private fun message(msg: String) {
         for (l in listeners) runCatching { l.onMessage(msg) }
     }
 
+    /* ------------------------------ 会话保存 / 恢复 ------------------------------ */
 
     /** 保存当前队列、歌曲下标和进度；进程被杀后下次打开继续。 */
     fun saveSession(queueChanged: Boolean = false) {
@@ -299,9 +335,10 @@ object PlayerController {
         duration = Store.sessionDuration
         actualQuality = Store.sessionQuality.ifBlank { Store.quality }
         trial = false
+        phase = Phase.IDLE
+        wantPlay = false
         isPreparing = false
         isPlaying = false
-        mediaPrepared = false
         currentPlaylistId = Store.sessionPlaylistId
         restoredAutoPlay = Store.sessionPlaying
         lastError = ""
@@ -312,9 +349,7 @@ object PlayerController {
         notifyProgress()
     }
 
-    private fun notifyQueueChanged() {
-        for (l in listeners) runCatching { l.onQueueChanged() }
-    }
+    /* ------------------------------ 队列操作 ------------------------------ */
 
     fun playQueue(
         songs: List<Song>,
@@ -331,7 +366,6 @@ object PlayerController {
         queueList.clear()
         queueList.addAll(songs)
         index = startIndex.coerceIn(0, queueList.lastIndex)
-        mediaPrepared = false
         notifyQueueChanged()
         saveSession(queueChanged = true)
         load(seek = startPosition.coerceAtLeast(0L), autoPlay = autoPlay)
@@ -371,8 +405,7 @@ object PlayerController {
     fun removeAt(position: Int) {
         if (position !in queueList.indices) return
         val wasCurrent = position == index
-        val wasPlaying = isPlaying
-        val wasPreparing = isPreparing
+        val shouldPlay = wantPlay || isPlaying || isPreparing
         queueList.removeAt(position)
         if (queueList.isEmpty()) {
             index = -1
@@ -385,7 +418,7 @@ object PlayerController {
             if (index < 0) index = 0
             notifyQueueChanged()
             saveSession(queueChanged = true)
-            load(seek = 0, autoPlay = wasPlaying || wasPreparing)
+            load(seek = 0, autoPlay = shouldPlay)
         } else {
             notifyQueueChanged()
             saveSession(queueChanged = true)
@@ -406,33 +439,29 @@ object PlayerController {
     }
 
     fun resumeRestored() {
-        if (current == null || mediaPrepared) return
-        val resumeAt = if (duration > 1000L) {
-            position.coerceIn(0L, duration - 1000L)
-        } else {
-            position.coerceAtLeast(0L)
-        }
-        load(seek = resumeAt, autoPlay = true)
+        if (current == null) return
+        if (phase == Phase.LOADING || phase == Phase.READY) return
+        load(seek = resumePosition(), autoPlay = true)
     }
 
     private fun stopPlayback() {
         generation++
-        releaseLegacy()
+        cancelPrepareTimeout()
         hifiProxy?.stop()
         hifiProxy = null
-        usingLegacy = false
         exo?.let {
-            it.stop()
+            runCatching { it.stop() }
             it.clearMediaItems()
             it.playWhenReady = false
         }
+        phase = Phase.IDLE
+        wantPlay = false
         isPreparing = false
         isPlaying = false
         position = 0L
         duration = 0L
         actualQuality = ""
         trial = false
-        mediaPrepared = false
         currentPlaylistId = 0L
         localSources.clear()
         Store.clearSession()
@@ -442,119 +471,106 @@ object PlayerController {
         lyricLines = emptyList()
         lyricIndex = -1
         currentLyricLine = ""
-        mediaSession?.let { session ->
-            runCatching { session.setPlaybackState(buildPlaybackState()) }
-            runCatching {
-                session.setMetadata(
-                    MediaMetadata.Builder()
-                        .putString(MediaMetadata.METADATA_KEY_TITLE, "Lyra")
-                        .build(),
-                )
-            }
-        }
+        updateMediaSession(metadata = true)
         PlaybackService.stop()
         notifyTrack()
         notifyState()
         notifyQueueChanged()
     }
 
-    fun toggle() {
-        if (usingLegacy) {
-            val mp = legacyPlayer ?: return
-            if (!mediaPrepared || isPreparing) {
-                load(seek = position, autoPlay = true)
-                return
-            }
-            if (mp.isPlaying) mp.pause() else mp.start()
-            isPlaying = mp.isPlaying
-            notifyState()
-            return
-        }
-        val p = exo ?: return
-        if (!mediaPrepared) {
-            val resumeAt = if (duration > 1000L) position.coerceIn(0L, duration - 1000L) else position.coerceAtLeast(0L)
-            load(seek = resumeAt, autoPlay = true)
-            return
-        }
-        if (isPreparing) {
-            load(seek = position, autoPlay = true)
-            return
-        }
-        if (p.isPlaying) {
-            p.pause()
+    /* ------------------------------ 播放控制 ------------------------------ */
+
+    private fun resumePosition(): Long {
+        return if (duration > 1000L) {
+            position.coerceIn(0L, duration - 1000L)
         } else {
-            if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
-            p.play()
+            position.coerceAtLeast(0L)
         }
+    }
+
+    fun toggle() {
+        if (current == null) return
+        if (isPlaying || (phase == Phase.LOADING && wantPlay)) pause() else start()
     }
 
     fun start() {
-        if (usingLegacy) {
-            if (!mediaPrepared || isPreparing) {
-                load(seek = position, autoPlay = true)
-                return
+        val song = current ?: return
+        wantPlay = true
+        when (phase) {
+            Phase.IDLE, Phase.ERROR -> load(seek = resumePosition(), autoPlay = true)
+            Phase.LOADING -> {
+                exo?.playWhenReady = true
+                notifyState()
             }
-            val mp = legacyPlayer ?: return
-            mp.start()
-            isPlaying = true
-            notifyState()
-            return
+            Phase.READY -> {
+                val p = exo ?: return
+                if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
+                p.playWhenReady = true
+                p.play()
+                notifyState()
+            }
         }
-        if (!mediaPrepared) {
-            val resumeAt = if (duration > 1000L) position.coerceIn(0L, duration - 1000L) else position.coerceAtLeast(0L)
-            load(seek = resumeAt, autoPlay = true)
-            return
-        }
-        if (isPreparing) {
-            load(seek = position, autoPlay = true)
-            return
-        }
-        val p = exo ?: return
-        if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
-        p.play()
+        if (song.id == lastHistorySongId && Store.notificationsEnabled) PlaybackService.start(context)
     }
 
     fun pause() {
-        if (usingLegacy) {
-            legacyPlayer?.pause()
-            isPlaying = false
-            notifyState()
-        } else {
-            exo?.pause()
-        }
+        wantPlay = false
+        exo?.playWhenReady = false
+        isPlaying = false
+        isPreparing = false
+        notifyState()
+        saveSession()
     }
 
     fun next() {
         if (queue.isEmpty()) return
         if (queue.size == 1) {
-            if (usingLegacy) {
-                legacyPlayer?.seekTo(0)
-                legacyPlayer?.start()
-                isPlaying = true
-                notifyState()
-            } else {
-                exo?.seekTo(0)
-                exo?.play()
-            }
+            restartCurrent()
             return
         }
         index = if (playMode == "shuffle") randomIndex() else (index + 1) % queue.size
-        load()
+        load(autoPlay = true)
     }
 
     fun previous() {
         if (queue.isEmpty()) return
+        if (queue.size == 1) {
+            if (position > 3000L) seekTo(0L)
+            restartCurrent()
+            return
+        }
         index = if (playMode == "shuffle") randomIndex() else if (index > 0) index - 1 else queue.lastIndex
-        load()
+        load(autoPlay = true)
     }
 
-    fun refreshNotificationSetting() {
-        if (!Store.notificationsEnabled) {
-            PlaybackService.stop(context)
-        } else if (current != null) {
-            PlaybackService.start(context)
-            PlaybackService.refresh()
+    private fun restartCurrent() {
+        val p = exo
+        wantPlay = true
+        if (p != null && phase == Phase.READY) {
+            playbackStartedAt = 0L
+            p.seekTo(0)
+            p.playWhenReady = true
+            p.play()
+            notifyState()
+        } else {
+            load(seek = 0, autoPlay = true)
         }
+    }
+
+    fun playAt(position: Int) {
+        if (position !in queue.indices) return
+        index = position
+        load(autoPlay = true)
+    }
+
+    fun seekTo(ms: Long) {
+        val target = ms.coerceIn(0L, if (duration > 0) duration else ms)
+        position = target
+        if (phase == Phase.LOADING || phase == Phase.READY) {
+            runCatching { exo?.seekTo(target) }
+        }
+        notifyProgress()
+        saveSession()
     }
 
     fun setPlaybackSpeed(speed: Float) {
@@ -591,34 +607,15 @@ object PlayerController {
         return next
     }
 
-    fun playAt(position: Int) {
-        if (position !in queue.indices) return
-        index = position
-        load()
-    }
-
-    fun seekTo(ms: Long) {
-        val target = ms.coerceIn(0L, if (duration > 0) duration else ms)
-        position = target
-        if (usingLegacy) {
-            if (mediaPrepared) legacyPlayer?.seekTo(target.toInt()) else pendingSeek = target
-        } else if (mediaPrepared) {
-            exo?.seekTo(target)
-        } else {
-            pendingSeek = target
-        }
-        notifyProgress()
-        saveSession()
-    }
-
     fun resetHifiFallback() {
         hifiProxyFallbackFor = 0L
     }
 
+    /** 设置变更后按当前进度重新加载当前歌曲。 */
     fun reloadKernel() {
-        val song = current ?: return
-        val wasPlaying = isPlaying || isPreparing
-        load(seek = position, autoPlay = wasPlaying)
+        if (current == null) return
+        val shouldPlay = wantPlay || isPlaying || isPreparing
+        load(seek = position, autoPlay = shouldPlay)
     }
 
     fun setQuality(key: String) {
@@ -626,26 +623,27 @@ object PlayerController {
         Store.quality = key
         if (current != null) {
             val pos = position
-            val wasPlaying = isPlaying || isPreparing
+            val shouldPlay = wantPlay || isPlaying || isPreparing
             // 切换音质时强制去网络加载对应音质的音源，不要用本地下载的文件
-            load(seek = pos, autoPlay = wasPlaying, preferLocal = false)
+            load(seek = pos, autoPlay = shouldPlay, preferLocal = false)
             message("正在切换为${qualityOf(key).label}…")
         }
     }
 
-    private fun cacheKey(songId: Long, quality: String): String = "$songId:$quality"
-
-    private fun qualityRank(quality: String): Int = when (quality) {
-        "standard" -> 1
-        "higher" -> 2
-        "exhigh" -> 3
-        "lossless" -> 4
-        "hires", "sky", "jyeffect" -> 5
-        "jymaster" -> 6
-        else -> 0
+    fun refreshNotificationSetting() {
+        if (!Store.notificationsEnabled) {
+            PlaybackService.stop(context)
+        } else if (current != null) {
+            PlaybackService.start(context)
+            PlaybackService.refresh()
+        }
     }
 
-    /** 超清母带边下边播：完整缓存直接用本地，否则起本地流代理。 */
+    /* ------------------------------ 音源解析 ------------------------------ */
+
+    private fun cacheKey(songId: Long, quality: String): String = "$songId:$quality"
+
+    /** 超清母带边下边播：完整缓存直接用本地，否则起本地流代理（ExoPlayer 可直接通过 HTTP Range 播放）。 */
     private fun prepareHifiStream(songId: Long, info: SongUrl): String? {
         val dir = File(context.cacheDir, "hifi").apply { mkdirs() }
         val target = File(dir, "${songId}_${info.level}.flac")
@@ -671,7 +669,7 @@ object PlayerController {
     }
 
     private fun schedulePrefetch(quality: String) {
-        if (playMode == "single" || queue.size <= 1) return
+        if (quality.isBlank() || playMode == "single" || queue.size <= 1) return
         val nextIndex = if (playMode == "shuffle") {
             randomIndex()
         } else if (index >= queueList.lastIndex) {
@@ -693,56 +691,49 @@ object PlayerController {
         }
     }
 
-    private var kernelTriedMedia = false
-    private var kernelTriedExo = false
-    private var hifiProxy: HifiStreamProxy? = null
-    private var hifiProxyFallbackFor = 0L
-    private var legacyPfd: ParcelFileDescriptor? = null
-    private var lastEarlyResumeAt = 0L
+    private fun fallbackQuality(requested: String): String? = when (requested) {
+        "jymaster" -> "hires"
+        "hires" -> "lossless"
+        "sky", "jyeffect", "vivid" -> "lossless"
+        "lossless" -> "exhigh"
+        "exhigh" -> "higher"
+        "higher" -> "standard"
+        else -> null
+    }
 
+    /* ------------------------------ 加载主流程 ------------------------------ */
+
+    /**
+     * 唯一的播放入口。每次调用都是一轮全新的加载：
+     * 取音源（本地/网络）→ 交给 ExoPlayer → READY；失败走 onSourceFailed / onEngineFailed 的重试与降级链。
+     */
     private fun load(
         seek: Long = 0L,
         autoPlay: Boolean = true,
         qualityOverride: String? = null,
         preferLocal: Boolean = true,
-        allowLegacy: Boolean = true,
-        triedMedia: Boolean = false,
-        triedExo: Boolean = false,
-        forceMedia: Boolean = false,
+        isRetry: Boolean = false,
     ) {
         val song = current ?: return
-        releaseLegacy()
+        cancelPrepareTimeout()
         hifiProxy?.stop()
         hifiProxy = null
-        usingLegacy = false
-        // 非错误回退时重置内核尝试标志；错误回退时保留已试过的标志
-        if (!triedMedia && !triedExo) {
-            kernelTriedMedia = false
-            kernelTriedExo = false
-        } else {
-            kernelTriedMedia = triedMedia
-            kernelTriedExo = triedExo
-        }
+        if (!isRetry) retriedCurrentLoad = false
         if (lastHistorySongId != song.id) {
             lastHistorySongId = song.id
             HistoryStore.record(song)
         }
-        val desired = qualityOverride ?: Store.quality
-        val requested = compatibleQuality(desired)
-        if (requested != desired) {
-            message("当前设备不支持${qualityOf(desired).label}，已切换为${qualityOf(requested).label}")
-        }
+        val requested = qualityOverride ?: Store.quality
         lastRequestedQuality = requested
         lastAutoPlay = autoPlay
+
         generation++
         val gen = generation
-        pendingSeek = seek
-        mediaPrepared = false
-        restoredAutoPlay = false
-        playbackStartedAt = 0L
+        phase = Phase.LOADING
+        wantPlay = autoPlay
         isPreparing = true
         isPlaying = false
-        position = seek
+        position = seek.coerceAtLeast(0L)
         duration = song.duration
         trial = false
         actualQuality = ""
@@ -752,9 +743,11 @@ object PlayerController {
         lyricLines = emptyList()
         lyricIndex = -1
         currentLyricLine = ""
+        playbackStartedAt = 0L
         exo?.let {
-            it.stop()
+            runCatching { it.stop() }
             it.clearMediaItems()
+            it.playWhenReady = false
         }
         loadArtwork(song)
         loadLyrics(song.id)
@@ -763,90 +756,171 @@ object PlayerController {
         notifyState()
         saveSession()
 
-        fetchExecutor.execute {
-            val fallbackLocal = if (preferLocal) Downloads.localTrack(context, song) else null
-            try {
-                if (preferLocal) {
-                    val localSource = localSources[song.id]
-                    if (localSource != null &&
-                        (localSource.name.isBlank() || localSource.name == song.name)
-                    ) {
-                        main.post {
-                            if (gen != generation) return@post
-                            beginLocalPlayback(
-                                LocalTrack(localSource.uri, localSource.qualityKey),
-                                seek,
-                                autoPlay,
-                            )
-                        }
-                        return@execute
-                    }
-                }
-                // 歌单点歌默认走网络/当前音质，不自动拿本地下载顶替；只有网络失败才回退本地
-                val cachedUrl = synchronized(urlCache) {
-                    urlCache.remove(cacheKey(song.id, requested))
-                }
-                val info = cachedUrl ?: NeteaseApi.songUrl(song.id, requested)
-                if (info.level == "jymaster" && (!Store.hifiDirect || hifiProxyFallbackFor == song.id)) {
-                    val streamUrl = prepareHifiStream(song.id, info)
-                    val playInfo = if (streamUrl != null) info.copy(url = streamUrl) else info
+        fetchExecutor.execute { resolveSource(gen, song, requested, seek, autoPlay, preferLocal) }
+    }
+
+    /** 后台线程：解析播放地址，成功后回主线程装载；失败回主线程走重试/降级。 */
+    private fun resolveSource(
+        gen: Int,
+        song: Song,
+        quality: String,
+        seek: Long,
+        autoPlay: Boolean,
+        preferLocal: Boolean,
+    ) {
+        var fallbackLocal: LocalTrack? = null
+        try {
+            if (preferLocal) {
+                val mapped = localSources[song.id]
+                if (mapped != null && (mapped.name.isBlank() || mapped.name == song.name)) {
+                    val track = LocalTrack(mapped.uri, mapped.qualityKey)
                     main.post {
-                        if (gen != generation) return@post
-                        beginPlayback(playInfo, seek, autoPlay, allowLegacy, forceMedia)
+                        if (gen == generation) beginPlayback(track.uri, track.qualityKey, false, seek, autoPlay)
                     }
-                    return@execute
+                    return
                 }
-                main.post {
-                    if (gen != generation) return@post
-                    beginPlayback(info, seek, autoPlay, allowLegacy, forceMedia)
+                fallbackLocal = Downloads.localTrack(context, song)
+            }
+            var info: SongUrl? = null
+            var lastErr: Throwable? = null
+            for (attempt in 0..1) {
+                val cached = synchronized(urlCache) { urlCache.remove(cacheKey(song.id, quality)) }
+                try {
+                    info = cached ?: NeteaseApi.songUrl(song.id, quality)
+                    if (info != null) break
+                } catch (e: Throwable) {
+                    lastErr = e
+                    if (attempt == 0) runCatching { Thread.sleep(300L) }
                 }
-            } catch (e: Exception) {
-                main.post {
-                    if (gen != generation) return@post
-                    if (fallbackLocal != null) {
-                        beginLocalPlayback(fallbackLocal, seek, autoPlay)
-                        return@post
-                    }
-                    val fallback = fallbackQuality(requested)
-                    if (fallback != null) {
-                        message("该音质暂不可用，自动切换为${qualityOf(fallback).label}")
-                        load(seek, autoPlay, fallback, preferLocal = false)
-                    } else {
-                        isPreparing = false
-                        isPlaying = false
-                        lastError = e.message ?: "无法获取音源"
-                        notifyState()
-                        message(lastError)
-                    }
+            }
+            val got = info ?: throw (lastErr ?: IllegalStateException("无法获取音源"))
+            if (gen != generation) return
+            var playInfo = got
+            if (got.level == "jymaster" && (!Store.hifiDirect || hifiProxyFallbackFor == song.id)) {
+                val streamUrl = runCatching { prepareHifiStream(song.id, got) }.getOrNull()
+                if (streamUrl != null) playInfo = got.copy(url = streamUrl)
+            }
+            val finalInfo = playInfo
+            main.post {
+                if (gen != generation) return@post
+                beginPlayback(Uri.parse(finalInfo.url), finalInfo.level, finalInfo.trial, seek, autoPlay)
+            }
+        } catch (e: Throwable) {
+            val local = fallbackLocal
+            main.post {
+                if (gen != generation) return@post
+                if (local != null) {
+                    beginPlayback(local.uri, local.qualityKey, false, seek, autoPlay)
+                } else {
+                    onSourceFailed(e)
                 }
             }
         }
     }
 
-    /** 内核双向回退：任一内核失败后尝试另一个，两个都试过才报错。 */
-    private fun tryOtherKernel(seek: Long, autoPlay: Boolean) {
-        val quality = lastRequestedQuality.ifBlank { Store.quality }
-        if (!kernelTriedExo) {
-            lastError = "系统播放失败，正在尝试 ExoPlayer"
-            message(lastError)
-            load(seek = seek, autoPlay = autoPlay, qualityOverride = quality,
-                preferLocal = false, triedMedia = true, triedExo = false)
+    /** 主线程：把地址交给 ExoPlayer 并开始准备。 */
+    private fun beginPlayback(uri: Uri, qualityKey: String, trialFlag: Boolean, seek: Long, autoPlay: Boolean) {
+        val p = exo
+        if (p == null) {
+            phase = Phase.ERROR
+            isPreparing = false
+            lastError = "播放器未初始化"
+            notifyState()
             return
         }
-        if (!kernelTriedMedia) {
-            lastError = "ExoPlayer 播放失败，正在尝试系统 MediaPlayer"
-            message(lastError)
-            load(seek = seek, autoPlay = autoPlay, qualityOverride = quality,
-                preferLocal = false, triedMedia = false, triedExo = true, forceMedia = true)
+        actualQuality = qualityKey
+        trial = trialFlag
+        try {
+            p.setMediaItem(MediaItem.fromUri(uri), seek.coerceAtLeast(0L))
+            p.playWhenReady = autoPlay
+            p.prepare()
+            armPrepareTimeout()
+            if (trialFlag) message("当前为试听片段")
+        } catch (e: Exception) {
+            onEngineFailed("初始化失败")
+        }
+    }
+
+    private fun armPrepareTimeout() {
+        cancelPrepareTimeout()
+        val gen = generation
+        val runnable = Runnable {
+            if (gen == generation && phase == Phase.LOADING) {
+                onEngineFailed("加载超时")
+            }
+        }
+        prepareTimeout = runnable
+        main.postDelayed(runnable, PREPARE_TIMEOUT_MS)
+    }
+
+    private fun cancelPrepareTimeout() {
+        prepareTimeout?.let { main.removeCallbacks(it) }
+        prepareTimeout = null
+    }
+
+    /** 音源解析失败（网络/版权/接口异常）：同音质重试一次 → 逐级降音质 → 报错。 */
+    private fun onSourceFailed(e: Throwable) {
+        val msg = e.message?.takeIf { it.isNotBlank() } ?: "网络异常"
+        val requested = lastRequestedQuality.ifBlank { Store.quality }
+        if (!retriedCurrentLoad) {
+            retriedCurrentLoad = true
+            message("音源获取失败（$msg），正在重试")
+            load(seek = position, autoPlay = lastAutoPlay, qualityOverride = requested, preferLocal = false, isRetry = true)
             return
         }
-        // 两个内核都试过了
+        val fallback = fallbackQuality(requested)
+        if (fallback != null) {
+            message("${qualityOf(requested).label}暂不可用，自动切换为${qualityOf(fallback).label}")
+            load(seek = position, autoPlay = lastAutoPlay, qualityOverride = fallback, preferLocal = false)
+            return
+        }
+        fail(msg)
+    }
+
+    /** 播放器侧失败（加载超时、IO/解码错误、音源异常中断）：母带代理回退 → 刷新音源重试一次 → 降音质 → 报错。 */
+    private fun onEngineFailed(reason: String) {
+        cancelPrepareTimeout()
+        if (phase == Phase.ERROR) return
+        val requested = lastRequestedQuality.ifBlank { Store.quality }
+        val songId = current?.id ?: 0L
+        val pos = maxOf(position, runCatching { exo?.currentPosition ?: 0L }.getOrDefault(0L)).coerceAtLeast(0L)
+        position = pos
+        // 1) 超清母带：官方直链失败 → 改走本地兼容代理再试一轮
+        if (requested == "jymaster" && Store.hifiDirect && hifiProxyFallbackFor != songId) {
+            hifiProxyFallbackFor = songId
+            message("超清母带直链失败，自动切换兼容代理")
+            load(seek = pos, autoPlay = lastAutoPlay, qualityOverride = requested, preferLocal = false)
+            return
+        }
+        // 2) 同音质刷新一次音源地址（地址过期、网络抖动、偶发解码失败）
+        if (!retriedCurrentLoad) {
+            retriedCurrentLoad = true
+            message("${reason}，正在重试")
+            load(seek = pos, autoPlay = lastAutoPlay, qualityOverride = requested, preferLocal = false, isRetry = true)
+            return
+        }
+        // 3) 逐级降音质
+        val fallback = fallbackQuality(requested)
+        if (fallback != null) {
+            message("${qualityOf(requested).label}播放失败，已切换为${qualityOf(fallback).label}")
+            load(seek = pos, autoPlay = lastAutoPlay, qualityOverride = fallback, preferLocal = false)
+            return
+        }
+        fail("${qualityOf(requested).label}无法播放：$reason")
+    }
+
+    private fun fail(msg: String) {
+        cancelPrepareTimeout()
+        phase = Phase.ERROR
+        wantPlay = false
         isPreparing = false
         isPlaying = false
-        lastError = "${qualityOf(quality).label} 无法播放，请尝试切换音质或内核"
+        lastError = msg
         notifyState()
-        message(lastError)
+        message(msg)
     }
+
+    /* ------------------------------ 封面 / 歌词 ------------------------------ */
 
     private fun loadArtwork(song: Song) {
         ImageLoader.load(song.cover) { bmp ->
@@ -900,6 +974,8 @@ object PlayerController {
         lyricIndex = idx
         return if (idx >= 0) lyricLines[idx].text else ""
     }
+
+    /* ------------------------------ 系统媒体会话 / 通知 ------------------------------ */
 
     private fun updateMediaSession(metadata: Boolean) {
         val session = mediaSession ?: return
@@ -957,281 +1033,16 @@ object PlayerController {
                     PlaybackState.ACTION_SKIP_TO_PREVIOUS or
                     PlaybackState.ACTION_SEEK_TO,
             )
-            .setState(state, position, if (isPlaying) 1f else 0f)
+            .setState(state, position, when {
+                isPlaying -> playbackSpeed
+                else -> 0f
+            })
             .setBufferedPosition(position)
             .build()
     }
 
     fun refreshMediaMetadata() {
         updateMediaSession(metadata = true)
-    }
-
-    private fun releaseLegacy() {
-        legacyTimeout?.let { main.removeCallbacks(it) }
-        legacyTimeout = null
-        val mp = legacyPlayer
-        legacyPlayer = null
-        runCatching { legacyPfd?.close() }
-        legacyPfd = null
-        if (mp != null) {
-            runCatching { mp.reset() }
-            runCatching { mp.release() }
-        }
-    }
-
-    private fun beginLegacyPlayback(info: SongUrl, seek: Long, autoPlay: Boolean) {
-        releaseLegacy()
-        kernelTriedMedia = true
-        val gen = generation
-        usingLegacy = true
-        mediaPrepared = false
-        actualQuality = info.level
-        trial = info.trial
-        pendingSeek = seek
-        position = seek
-        duration = 0L
-        isPreparing = true
-        isPlaying = false
-        val mp = MediaPlayer()
-        legacyPlayer = mp
-        try {
-            mp.setWakeMode(context, android.os.PowerManager.PARTIAL_WAKE_LOCK)
-            mp.setAudioAttributes(
-                android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build(),
-            )
-            val headers = HashMap<String, String>()
-            headers["User-Agent"] = "Mozilla/5.0 (Linux; Android) YunTing/2.2"
-            headers["Referer"] = "https://music.163.com/"
-            if (info.level == "vivid") {
-                headers["Cookie"] = buildString {
-                    val raw = Store.cookieHeader()
-                    if (raw.isNotBlank()) append(raw).append("; ")
-                    append("os=android; appver=9.5.61")
-                }
-            }
-            val uri = Uri.parse(info.url)
-            if (uri.scheme == "content") {
-                val pfd = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
-                if (pfd != null) {
-                    legacyPfd = pfd
-                    mp.setDataSource(pfd.fileDescriptor)
-                } else {
-                    mp.setDataSource(context, uri, headers)
-                }
-            } else {
-                mp.setDataSource(context, uri, headers)
-            }
-            mp.setOnPreparedListener {
-                if (gen != generation) {
-                    releaseLegacy()
-                    return@setOnPreparedListener
-                }
-                legacyTimeout?.let { main.removeCallbacks(it) }
-                legacyTimeout = null
-                isPreparing = false
-                mediaPrepared = true
-                duration = mp.duration.coerceAtLeast(0).toLong()
-                val startAt = if (pendingSeek > 0L) pendingSeek else seek
-                pendingSeek = 0L
-                if (startAt > 0L) mp.seekTo(startAt.toInt())
-                if (autoPlay) mp.start()
-                isPlaying = mp.isPlaying
-                playbackStartedAt = System.currentTimeMillis()
-                notifyState()
-                notifyProgress()
-                saveSession()
-            }
-            mp.setOnCompletionListener {
-                if (gen == generation) onLegacyCompletion(mp)
-            }
-            mp.setOnErrorListener { _, what, extra ->
-                if (gen == generation) onLegacyError(what, extra)
-                true
-            }
-            mp.prepareAsync()
-            val timeout = Runnable {
-                if (gen == generation && usingLegacy && !mediaPrepared) {
-                    onLegacyError(-3, 0)
-                }
-            }
-            legacyTimeout = timeout
-            main.postDelayed(timeout, 10_000L)
-            if (info.trial) message("当前为试听片段")
-        } catch (e: Exception) {
-            onLegacyError(-1, 0)
-        }
-    }
-
-    private fun onLegacyCompletion(mp: MediaPlayer) {
-        if (!usingLegacy) return
-        val played = mp.currentPosition.toLong()
-        val dur = mp.duration.toLong()
-        if (played < 1500L && dur > 3000L) {
-            onLegacyError(-2, 0)
-            return
-        }
-        // 边下边播时可能只下到一半就被 MediaPlayer 当成播完：等待后续数据后原地续播
-        val expected = maxOf(dur, current?.duration ?: 0L)
-        val proxy = hifiProxy
-        if (proxy != null && expected > 10_000L && played < expected - 5_000L) {
-            val gen = generation
-            isPreparing = true
-            isPlaying = false
-            notifyState()
-            fetchExecutor.execute {
-                val ready = proxy.awaitReady(played + 1_500_000L, 20_000L)
-                main.post {
-                    if (gen != generation || !usingLegacy || legacyPlayer !== mp) return@post
-                    if (ready) {
-                        runCatching {
-                            mp.seekTo(played.coerceAtLeast(0L).toInt())
-                            mp.start()
-                            isPreparing = false
-                            isPlaying = true
-                            playbackStartedAt = System.currentTimeMillis()
-                            notifyState()
-                            notifyProgress()
-                        }
-                    } else {
-                        onLegacyError(-4, 0)
-                    }
-                }
-            }
-            return
-        }
-        isPlaying = false
-        when {
-            playMode == "single" -> {
-                mp.seekTo(0)
-                mp.start()
-                isPlaying = true
-                playbackStartedAt = System.currentTimeMillis()
-                notifyState()
-            }
-            queue.size <= 1 -> {
-                if (playMode == "shuffle") {
-                    position = duration
-                    notifyState()
-                    notifyProgress()
-                } else {
-                    mp.seekTo(0)
-                    mp.start()
-                    isPlaying = true
-                    playbackStartedAt = System.currentTimeMillis()
-                    notifyState()
-                }
-            }
-            else -> next()
-        }
-    }
-
-    private fun onLegacyError(what: Int, extra: Int) {
-        releaseLegacy()
-        usingLegacy = false
-        mediaPrepared = false
-        isPreparing = false
-        isPlaying = false
-        val quality = lastRequestedQuality.ifBlank { Store.quality }
-        val songId = current?.id ?: 0L
-        if (quality == "jymaster" && Store.hifiDirect && hifiProxyFallbackFor != songId) {
-            hifiProxyFallbackFor = songId
-            lastError = "官方直链播放失败，自动切换兼容代理"
-            message(lastError)
-            load(
-                seek = position,
-                autoPlay = lastAutoPlay,
-                qualityOverride = quality,
-                preferLocal = false,
-                allowLegacy = true,
-            )
-            return
-        }
-        lastError = "${qualityOf(quality).label}系统播放失败，正在尝试 ExoPlayer"
-        message(lastError)
-        load(
-            seek = position,
-            autoPlay = lastAutoPlay,
-            qualityOverride = quality,
-            preferLocal = false,
-            allowLegacy = false,
-            triedMedia = true,
-            triedExo = false,
-        )
-    }
-
-    private fun beginLocalPlayback(local: LocalTrack, seek: Long, autoPlay: Boolean) {
-        val localInfo = SongUrl(
-            url = local.uri.toString(),
-            type = "",
-            br = 0L,
-            size = 0L,
-            level = local.qualityKey,
-            trial = false,
-        )
-        val localHiFi = local.qualityKey in setOf("jymaster", "hires")
-        if (Store.decoder == "media" || localHiFi) {
-            beginLegacyPlayback(localInfo, seek, autoPlay)
-            return
-        }
-        val p = exo ?: return
-        actualQuality = local.qualityKey
-        trial = false
-        pendingSeek = seek
-        try {
-            mediaPrepared = true
-            p.setMediaItem(MediaItem.fromUri(local.uri))
-            p.playWhenReady = autoPlay
-            p.prepare()
-        } catch (e: Exception) {
-            isPreparing = false
-            isPlaying = false
-            lastError = "本地文件播放失败"
-            notifyState()
-            message(lastError)
-            load(seek, autoPlay, preferLocal = false)
-        }
-    }
-
-    private fun beginPlayback(info: SongUrl, seek: Long, autoPlay: Boolean, allowLegacy: Boolean,
-                              forceMedia: Boolean = false) {
-        val hiFi = info.level in setOf("jymaster", "hires", "lossless", "sky", "jyeffect", "vivid")
-        if ((allowLegacy && Store.decoder == "media") || (allowLegacy && hiFi) || forceMedia) {
-            kernelTriedMedia = true
-            beginLegacyPlayback(info, seek, autoPlay)
-            return
-        }
-        kernelTriedExo = true
-        val p = exo ?: return
-        actualQuality = info.level
-        trial = info.trial
-        pendingSeek = seek
-        try {
-            mediaPrepared = true
-            p.setMediaItem(MediaItem.fromUri(info.url))
-            p.playWhenReady = autoPlay
-            p.prepare()
-            if (info.trial) message("当前为试听片段")
-        } catch (e: Exception) {
-            isPreparing = false
-            isPlaying = false
-            // ExoPlayer 直接构造失败，尝试另一个内核
-            tryOtherKernel(seek, autoPlay)
-        }
-    }
-
-    private fun compatibleQuality(requested: String): String = requested
-
-    private fun fallbackQuality(requested: String): String? = when (requested) {
-        "jymaster" -> "hires"
-        "hires" -> "lossless"
-        "sky", "jyeffect", "vivid" -> "lossless"
-        "lossless" -> "exhigh"
-        "exhigh" -> "higher"
-        "higher" -> "standard"
-        else -> null
     }
 
     private val mediaCallback = object : MediaSession.Callback() {
@@ -1260,183 +1071,127 @@ object PlayerController {
         }
     }
 
+    /* ------------------------------ ExoPlayer 事件 ------------------------------ */
+
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (usingLegacy) return
             val p = exo ?: return
             when (playbackState) {
                 Player.STATE_READY -> {
-                    mediaPrepared = true
+                    if (phase == Phase.LOADING) phase = Phase.READY
+                    cancelPrepareTimeout()
                     isPreparing = false
-                    if (playbackStartedAt == 0L) playbackStartedAt = System.currentTimeMillis()
                     if (p.duration > 0) duration = p.duration
-                    if (pendingSeek > 0) {
-                        p.seekTo(pendingSeek)
-                        pendingSeek = 0
-                    }
+                    if (playbackStartedAt == 0L && p.playWhenReady) playbackStartedAt = System.currentTimeMillis()
                     isPlaying = p.isPlaying
                     notifyState()
                     notifyProgress()
                 }
-                Player.STATE_ENDED -> {
-                    isPlaying = false
-                    val now = System.currentTimeMillis()
-                    val sinceStart = if (playbackStartedAt > 0L) now - playbackStartedAt else Long.MAX_VALUE
-                    val played = maxOf(position, p.currentPosition)
-                    // 音源无效/解码失败时会瞬间 ENDED；不要连续自动下一首。
-                    if (sinceStart < 2500L || (duration > 3000L && played < 1500L)) {
-                        val spatial = lastRequestedQuality in setOf("sky", "jyeffect", "vivid")
-                        val fallback = if (spatial) "lossless" else null
-                        if (fallback != null) {
-                            message("${qualityOf(lastRequestedQuality).label}无法播放，已切换为无损 SQ")
-                            load(seek = 0, autoPlay = true, qualityOverride = fallback, preferLocal = false)
-                            return
-                        }
-                        isPreparing = false
-                        notifyState()
-                        message("音源异常或无法解码，已停止自动切歌")
-                        return
-                    }
-                    val expected = maxOf(duration, current?.duration ?: 0L)
-                    if (expected > 10_000L && played < expected - 5_000L) {
-                        if (now - lastEarlyResumeAt < 4_000L) {
-                            isPreparing = false
-                            notifyState()
-                            message("缓冲不足，请稍后再试")
-                            return
-                        }
-                        lastEarlyResumeAt = now
+                Player.STATE_BUFFERING -> {
+                    if (phase == Phase.READY && !p.isPlaying) {
                         isPreparing = true
                         notifyState()
-                        p.seekTo(played)
-                        p.play()
-                        return
-                    }
-                    if (now - lastAutoNextAt < 1500L) return
-                    lastAutoNextAt = now
-                    when {
-                        playMode == "single" -> {
-                            p.seekTo(0)
-                            p.play()
-                        }
-                        queue.size <= 1 -> {
-                            if (playMode == "shuffle") {
-                                position = duration
-                                notifyState()
-                                notifyProgress()
-                            } else {
-                                p.seekTo(0)
-                                p.play()
-                            }
-                        }
-                        else -> next()
                     }
                 }
-                Player.STATE_BUFFERING -> {
-                    if (!p.isPlaying) isPreparing = true
-                }
+                Player.STATE_ENDED -> onTrackEnded(p)
                 else -> Unit
             }
         }
 
         override fun onIsPlayingChanged(playing: Boolean) {
-            if (usingLegacy) return
             if (playing) {
-                mediaPrepared = true
+                if (phase == Phase.LOADING) phase = Phase.READY
+                isPreparing = false
+                cancelPrepareTimeout()
                 if (playbackStartedAt == 0L) playbackStartedAt = System.currentTimeMillis()
+                schedulePrefetch(lastRequestedQuality)
             }
             isPlaying = playing
-            if (playing) isPreparing = false
             notifyState()
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            if (usingLegacy) return
-            mediaPrepared = false
-            isPreparing = false
-            isPlaying = false
-            val requested = lastRequestedQuality
-            val songId = current?.id ?: 0L
-            if (requested == "jymaster" && Store.hifiDirect && hifiProxyFallbackFor != songId) {
-                hifiProxyFallbackFor = songId
-                lastError = "官方直链播放失败，自动切换兼容代理"
-                message(lastError)
-                load(
-                    seek = position,
-                    autoPlay = lastAutoPlay,
-                    qualityOverride = requested,
-                    preferLocal = false,
-                    allowLegacy = true,
-                )
-                return
+            if (phase == Phase.IDLE) return
+            onEngineFailed("播放出错(${error.errorCodeName})")
+        }
+    }
+
+    private fun onTrackEnded(p: ExoPlayer) {
+        isPreparing = false
+        isPlaying = false
+        val now = System.currentTimeMillis()
+        val played = maxOf(position, p.currentPosition)
+        val songDur = current?.duration ?: 0L
+        val expected = if (trial) duration else maxOf(duration, songDur)
+        val sinceStart = if (playbackStartedAt > 0L) now - playbackStartedAt else Long.MAX_VALUE
+        // 音源无效 / 中途截断时 ExoPlayer 也可能直接 ENDED：交给失败链重试，避免瞬间连跳
+        val early = sinceStart < 2500L ||
+            (expected > 3000L && played < 1500L) ||
+            (!trial && expected > 10_000L && played < expected - 5_000L)
+        if (early && phase == Phase.READY) {
+            onEngineFailed(if (played < 1500L) "音源异常中断" else "缓冲中断")
+            return
+        }
+        notifyState()
+        notifyProgress()
+        when {
+            playMode == "single" -> replayFromStart(p)
+            queue.size <= 1 -> {
+                if (playMode == "shuffle") {
+                    position = duration
+                    wantPlay = false
+                    notifyState()
+                    notifyProgress()
+                } else {
+                    replayFromStart(p)
+                }
             }
-            val hiFi = requested in setOf("jymaster", "hires", "lossless", "sky", "jyeffect", "vivid")
-            // 高保真音质在 ExoPlayer 上解码较差，优先尝试系统 MediaPlayer，而不是降级音质
-            if (hiFi && !kernelTriedMedia) {
-                lastError = "${qualityOf(requested).label} ExoPlayer 播放失败，正在尝试系统 MediaPlayer"
-                message(lastError)
-                load(seek = position, autoPlay = lastAutoPlay, qualityOverride = requested, preferLocal = false,
-                    triedMedia = false, triedExo = true, forceMedia = true)
-                return
-            }
-            val fallback = fallbackQuality(requested)
-            if (fallback != null) {
-                lastError = "该音质播放失败，自动切换为${qualityOf(fallback).label}"
-                message(lastError)
-                load(seek = position, autoPlay = lastAutoPlay, qualityOverride = fallback, preferLocal = false,
-                    triedMedia = false, triedExo = true)
-            } else {
-                tryOtherKernel(position, lastAutoPlay)
+            else -> {
+                if (now - lastAutoNextAt < 1500L) return
+                lastAutoNextAt = now
+                next()
             }
         }
     }
 
-    private fun tickCommon() {
-        val line = lyricAt(position)
-        if (line != currentLyricLine) {
-            currentLyricLine = line
-            updateMediaSession(metadata = true)
-        }
-        val now = System.currentTimeMillis()
-        if (now - lastSessionUpdate > 1000L) {
-            lastSessionUpdate = now
-            mediaSession?.setPlaybackState(buildPlaybackState())
-        }
-        if (mediaPrepared && now - lastPersist > 2000L) {
-            lastPersist = now
-            saveSession()
-        }
+    private fun replayFromStart(p: ExoPlayer) {
+        playbackStartedAt = 0L
+        wantPlay = true
+        p.seekTo(0)
+        p.playWhenReady = true
+        p.play()
     }
+
+    /* ------------------------------ 进度轮询 ------------------------------ */
 
     private val ticker = object : Runnable {
         override fun run() {
-            if (usingLegacy) {
-                val mp = legacyPlayer
-                if (mp != null) {
-                    runCatching {
-                        if (mediaPrepared) {
-                            position = mp.currentPosition.toLong()
-                            if (mp.duration > 0) duration = mp.duration.toLong()
-                            isPlaying = mp.isPlaying
-                        }
-                        tickCommon()
+            val p = exo
+            if (p != null) {
+                runCatching {
+                    if (phase == Phase.READY) {
+                        position = p.currentPosition.coerceAtLeast(0L)
+                        if (p.duration > 0) duration = p.duration
+                        if (p.isPlaying != isPlaying) isPlaying = p.isPlaying
                     }
-                    notifyProgress()
-                }
-            } else {
-                val p = exo
-                if (p != null) {
-                    runCatching {
-                        if (mediaPrepared) {
-                            position = p.currentPosition
-                            if (p.duration > 0) duration = p.duration
-                        }
-                        tickCommon()
+                    val line = lyricAt(position)
+                    if (line != currentLyricLine) {
+                        currentLyricLine = line
+                        updateMediaSession(metadata = true)
                     }
-                    notifyProgress()
+                    val now = System.currentTimeMillis()
+                    if (now - lastSessionUpdate > 1000L) {
+                        lastSessionUpdate = now
+                        mediaSession?.setPlaybackState(buildPlaybackState())
+                    }
+                    if (phase == Phase.READY && now - lastPersist > 2000L) {
+                        lastPersist = now
+                        saveSession()
+                    }
                 }
+                notifyProgress()
             }
-            main.postDelayed(this, 450)
+            main.postDelayed(this, TICK_MS)
         }
     }
 }

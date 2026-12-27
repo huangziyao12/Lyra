@@ -1127,8 +1127,6 @@ class MainActivity : Activity(), PlayerController.Listener {
         return card
     }
 
-    private fun decoderLabel(key: String): String = if (key == "media") "系统 MediaPlayer" else "ExoPlayer"
-
     private fun settingsSwitch(initial: Boolean, onChange: (Boolean) -> Unit): Switch =
         Switch(this).apply {
             isChecked = initial
@@ -1173,48 +1171,6 @@ class MainActivity : Activity(), PlayerController.Listener {
         qualityRow.addView(UI.text(this, qualityOf(Store.quality).label, 12.5f, C.MUTED))
         qualityRow.addView(UI.icon(this, Icon.ARROW, C.FAINT, 16))
         card.addView(qualityRow)
-        card.addView(UI.divider(this, 16))
-
-        val decoderValue = UI.text(this, decoderLabel(Store.decoder), 12.5f, C.MUTED)
-        val decoderRow = UI.row(this).apply {
-            setPadding(UI.dp(16), UI.dp(12), UI.dp(14), UI.dp(12))
-            background = UI.rippleBg(Color.TRANSPARENT, 12, 0x10111111)
-            isClickable = true
-            setOnClickListener {
-                GlassMenuSheet.show(
-                    this@MainActivity,
-                    "播放内核",
-                    listOf(
-                        GlassMenuEntry(
-                            "ExoPlayer",
-                            "稳定、体积小（默认）",
-                            Store.decoder == "exo",
-                        ),
-                        GlassMenuEntry(
-                            "系统 MediaPlayer",
-                            "设备原生解码，遇到卡死可切回 ExoPlayer",
-                            Store.decoder == "media",
-                        ),
-                    ),
-                ) { which ->
-                    Store.decoder = if (which == 0) "exo" else "media"
-                    decoderValue.text = decoderLabel(Store.decoder)
-                    PlayerController.reloadKernel()
-                    Haptics.tap()
-                    UI.toast(this@MainActivity, "播放内核：${decoderLabel(Store.decoder)}")
-                }
-            }
-        }
-        decoderRow.addView(UI.column(this).apply {
-            addView(UI.text(this@MainActivity, "播放内核", 14.5f, C.TEXT))
-            addView(UI.text(this@MainActivity, "切换后当前歌曲会重新加载", 10.5f, C.MUTED).apply {
-                setPadding(0, UI.dp(3), 0, 0)
-            })
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        decoderRow.addView(decoderValue)
-        decoderRow.addView(UI.icon(this, Icon.ARROW, C.FAINT, 16))
-        card.addView(decoderRow)
         card.addView(UI.divider(this, 16))
 
         val hifiValue = UI.text(
