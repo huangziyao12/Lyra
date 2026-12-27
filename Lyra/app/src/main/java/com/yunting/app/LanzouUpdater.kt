@@ -1,9 +1,11 @@
 package com.yunting.app
 
 import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.zip.GZIPInputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
@@ -53,6 +55,16 @@ object LanzouUpdater {
         val body: ByteArray,
     ) {
         val text: String get() = body.toString(Charsets.UTF_8)
+    }
+
+    private class DownloadResp(
+        val conn: HttpURLConnection,
+        val input: InputStream,
+    ) {
+        fun close() {
+            runCatching { input.close() }
+            runCatching { conn.disconnect() }
+        }
     }
 
     /** 单次蓝奏云会话内的 Cookie 罐（按域名分开保存，模拟桌面浏览器的 cookie 行为）。 */
@@ -105,10 +117,9 @@ object LanzouUpdater {
         val html = share.text
         val base = originOf(share.url)
         val api = match(html, "url\\s*:\\s*'([^']*ajaxfolder\\.php\\?file=\\d+)'")
-            ?: run {
-                val fid0 = match(html, "file=(\\d+)") ?: error("蓝奏云分享页参数变化")
-                "https://apifile2.woozooo.com/ajaxfolder.php?file=$fid0"
-            }
+            ?: match(html, "['\"]([^'\"]*ajaxfolder\\.php\\?file=\\d+)['\"]")
+            ?: match(html, "ajaxfolder\\.php\\?file=(\\d+)")?.let { "https://apifile2.woozooo.com/ajaxfolder.php?file=$it" }
+            ?: error("蓝奏云分享页参数变化(HTTP ${share.code}, ${share.body.size}B)")
         val fid = match(api, "file=(\\d+)") ?: error("蓝奏云目录 ID 缺失")
         val uid = match(html, "'uid':'([^']+)'") ?: error("蓝奏云用户参数缺失")
         val puid = match(html, "'puid':'([^']+)'") ?: error("蓝奏云目录参数缺失")
@@ -180,17 +191,17 @@ object LanzouUpdater {
         var lastAttemptErr: Throwable? = null
         // 蓝奏云直链偶尔返回 arg1 反爬页，统一在 openStream 里自动解 Cookie 重试
         for (attempt in 0 until 3) {
-            var conn: HttpURLConnection? = null
+            var resp: DownloadResp? = null
             try {
-                conn = openFollowing(session, direct, referer = filePageUrl, accept = "*/*", readMs = 60_000)
-                val code = conn.responseCode
+                resp = openFollowing(session, direct, referer = filePageUrl, accept = "*/*", readMs = 60_000)
+                val code = resp.conn.responseCode
                 if (code !in 200..299) error("蓝奏云直链 HTTP $code")
                 var pos = 0L
                 var winTime = System.currentTimeMillis()
                 var winBytes = 0L
                 var lastEmit = 0L
                 FileOutputStream(part, false).use { out ->
-                    conn.inputStream.use { input ->
+                    resp.input.use { input ->
                         val buf = ByteArray(64 * 1024)
                         while (true) {
                             val n = input.read(buf)
@@ -221,7 +232,7 @@ object LanzouUpdater {
                 lastAttemptErr = e
                 runCatching { if (part.exists()) part.delete() }
             } finally {
-                runCatching { conn?.disconnect() }
+                resp?.close()
             }
         }
         throw (lastAttemptErr ?: IllegalStateException("蓝奏云下载失败"))
@@ -306,8 +317,8 @@ object LanzouUpdater {
                 code = conn.responseCode
                 location = conn.getHeaderField("Location")
                 session.collect(currentUrl, conn)
-                val raw: InputStream? = if (code in 200..299) conn.inputStream else conn.errorStream
-                body = raw?.use { it.readBytesLimited(2 * 1024 * 1024) } ?: ByteArray(0)
+                val raw = decodedStream(conn, code)
+                body = raw?.use { it.readBytesLimited(4 * 1024 * 1024) } ?: ByteArray(0)
             } finally {
                 runCatching { conn.disconnect() }
             }
@@ -348,7 +359,7 @@ object LanzouUpdater {
         referer: String?,
         accept: String,
         readMs: Int,
-    ): HttpURLConnection {
+    ): DownloadResp {
         var currentUrl = url
         var currentReferer = referer
         var hops = 0
@@ -369,7 +380,7 @@ object LanzouUpdater {
             if (code in 200..299) {
                 val ctype = conn.contentType ?: ""
                 if (ctype.contains("html", ignoreCase = true)) {
-                    val html = conn.inputStream.use { it.readBytesLimited(8192).toString(Charsets.UTF_8) }
+                    val html = decodedStream(conn, code)?.use { it.readBytesLimited(64 * 1024).toString(Charsets.UTF_8) } ?: ""
                     conn.disconnect()
                     val arg1 = match(html, "arg1='([^']+)'")
                     if (arg1 != null && acwTries < 3) {
@@ -382,7 +393,8 @@ object LanzouUpdater {
                     }
                     error("蓝奏云返回 HTML 页面而非文件")
                 }
-                return conn
+                val input = try { decodedStream(conn, code) } catch (e: Throwable) { conn.disconnect(); throw e }
+                return DownloadResp(conn, input ?: run { conn.disconnect(); error("蓝奏云响应为空") })
             }
             conn.disconnect()
             error("蓝奏云 HTTP $code")
@@ -407,7 +419,7 @@ object LanzouUpdater {
             setRequestProperty("User-Agent", DESKTOP_UA)
             setRequestProperty("Accept", accept)
             setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9")
-            setRequestProperty("Accept-Encoding", "identity")
+            setRequestProperty("Accept-Encoding", "gzip")
             setRequestProperty("Connection", "keep-alive")
             if (method == "POST") {
                 setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
@@ -417,6 +429,22 @@ object LanzouUpdater {
             val cookie = session.headerFor(url)
             if (cookie != null) setRequestProperty("Cookie", cookie)
         }
+    }
+
+    /**
+     * 蓝奏云 WAF 会无视 identity 强制 gzip：按其 Content-Encoding 或 gzip 魔数自动解压。
+     * Android 的 HttpURLConnection 不会自动解开 gzip，不解压会拿到乱码并误判“分享页参数变化”。
+     */
+    private fun decodedStream(conn: HttpURLConnection, code: Int): InputStream? {
+        val raw: InputStream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: return null)
+        val enc = (conn.contentEncoding ?: "").lowercase()
+        if (enc.contains("gzip")) return GZIPInputStream(raw)
+        val buffered = BufferedInputStream(raw, 8192)
+        buffered.mark(2)
+        val b1 = buffered.read()
+        val b2 = buffered.read()
+        buffered.reset()
+        return if (b1 == 0x1f && b2 == 0x8b) GZIPInputStream(buffered) else buffered
     }
 
     private fun InputStream.readBytesLimited(limit: Int): ByteArray {

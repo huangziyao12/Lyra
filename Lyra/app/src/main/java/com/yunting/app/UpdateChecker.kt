@@ -35,7 +35,7 @@ import kotlin.math.pow
 import kotlin.random.Random
 
 /**
- * 在线更新（Android 2.6.10 提速版）。
+ * 在线更新（Android 2.6.11）。
  *
  * 检查（从“逐个试”改为“同时赛跑”）：
  *   - 同时请求 GitHub API 列表 / latest / Release 内的小清单 android-update.json，各走直连 + 多个镜像；
