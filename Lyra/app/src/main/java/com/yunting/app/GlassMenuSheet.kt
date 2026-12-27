@@ -1,0 +1,153 @@
+package com.yunting.app
+
+import android.app.Activity
+import android.app.Dialog
+import android.graphics.Color
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+
+data class GlassMenuEntry(
+    val label: String,
+    val detail: String = "",
+    val selected: Boolean = false,
+)
+
+/** 通用液态玻璃操作菜单，用于歌曲「⋯」、播放页菜单、倍速等。 */
+object GlassMenuSheet {
+    fun show(
+        activity: Activity,
+        title: String,
+        entries: List<GlassMenuEntry>,
+        onPick: (Int) -> Unit,
+    ) {
+        if (activity.isFinishing || entries.isEmpty()) return
+        val dialog = Dialog(activity)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val root = FrameLayout(activity)
+        val scrim = View(activity).apply {
+            setBackgroundColor(0x66000000)
+            isClickable = true
+            setOnClickListener { dialog.dismiss() }
+        }
+        root.addView(scrim, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
+        val panel = AppGlassView(activity).apply {
+            cornerRadius = UI.dp(28).toFloat()
+            material = com.example.liquidglass.GlassMaterial.REGULAR
+            backdropSource = activity.findViewById(android.R.id.content)
+            enableDynamicBackground = true
+            enablePressEffect = false
+            enableShadow = false
+            enableEdgeHighlight = true
+            enableChromaticDispersion = true
+            dispersionStrength = 0.07f
+            bevelWidth = UI.dp(18).toFloat()
+            refractionHeight = UI.dp(10).toFloat()
+            refractionFalloff = 2.2f
+            blurAmount = 0.12f
+            saturation = 155f
+            enableSensorHighlight = true
+            enableAdaptiveTint = false
+            overLight = true
+            setGlassTint(Color.WHITE, 0.24f)
+            isClickable = true
+        }
+        val content = UI.column(activity).apply {
+            setPadding(UI.dp(18), UI.dp(10), UI.dp(18), UI.dp(12))
+        }
+        val header = UI.row(activity)
+        header.addView(UI.text(activity, title, 18f, C.TEXT, true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            maxLines = 1
+        })
+        header.addView(UI.iconButton(activity, Icon.CLOSE, C.MUTED, 18, 36) { dialog.dismiss() })
+        content.addView(header, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            UI.dp(48),
+        ))
+        val scroll = ScrollView(activity).apply { isFillViewport = true }
+        content.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            0,
+            1f,
+        ))
+        val list = UI.column(activity)
+        scroll.addView(list)
+        entries.forEachIndexed { index, entry ->
+            val row = UI.row(activity).apply {
+                background = UI.rippleBg(
+                    if (entry.selected) C.RED_SOFT else Color.TRANSPARENT,
+                    14,
+                    0x10111111,
+                )
+                setPadding(UI.dp(12), UI.dp(8), UI.dp(10), UI.dp(8))
+                isClickable = true
+                setOnClickListener {
+                    Haptics.tap()
+                    dialog.dismiss()
+                    onPick(index)
+                }
+            }
+            val texts = UI.column(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            texts.addView(UI.text(
+                activity,
+                entry.label,
+                14f,
+                if (entry.selected) C.RED else C.TEXT,
+                entry.selected,
+            ))
+            if (entry.detail.isNotBlank()) {
+                texts.addView(UI.text(activity, entry.detail, 10.5f, C.MUTED).apply {
+                    setPadding(0, UI.dp(3), 0, 0)
+                })
+            }
+            row.addView(texts)
+            if (entry.selected) row.addView(UI.icon(activity, Icon.CHECK, C.RED, 18))
+            list.addView(row, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                UI.dp(if (entry.detail.isBlank()) 50 else 58),
+            ).apply { bottomMargin = UI.dp(2) })
+        }
+        panel.addView(content, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
+        val panelHeight = minOf(UI.dp(440), (activity.resources.displayMetrics.heightPixels * 0.62f).toInt())
+        root.addView(panel, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            panelHeight,
+            Gravity.BOTTOM,
+        ).apply {
+            leftMargin = UI.dp(10)
+            rightMargin = UI.dp(10)
+            bottomMargin = UI.dp(10)
+        })
+        dialog.setContentView(root)
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            setDimAmount(0f)
+            setGravity(Gravity.BOTTOM)
+            setWindowAnimations(0)
+        }
+        dialog.setOnShowListener {
+            panel.alpha = 0f
+            panel.translationY = UI.dp(36).toFloat()
+            panel.animate().alpha(1f).translationY(0f).setDuration(170L).start()
+        }
+        dialog.show()
+        dialog.window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+    }
+}

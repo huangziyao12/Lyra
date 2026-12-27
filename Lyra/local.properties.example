@@ -1,0 +1,2 @@
+# 按本机 Android SDK 路径修改
+sdk.dir=/opt/android-sdk

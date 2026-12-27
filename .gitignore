@@ -1,0 +1,16 @@
+# 依赖与构建产物
+node_modules/
+Lyra-Desktop/node_modules/
+Lyra-Desktop/release/
+Lyra-Desktop/test/shots/
+# 本地凭证
+.github-token
+*.token
+.env
+# 系统与日志
+Thumbs.db
+Desktop.ini
+*.log
+.DS_Store
+# 安卓本地配置
+Lyra/local.properties

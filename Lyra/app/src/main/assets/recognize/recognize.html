@@ -1,0 +1,60 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html,body{margin:0;background:transparent;overflow:hidden}</style>
+</head>
+<body>
+<script>window.exports = window;</script>
+<script src="afp.wasm.js"></script>
+<script src="afp.js"></script>
+<script>
+function status(s) {
+  try { LyraRecognition.onStatus(String(s)); } catch (e) {}
+}
+function fail(e) {
+  try { LyraRecognition.onError(String(e && e.message ? e.message : e)); } catch (x) {}
+}
+function generateFromPcm(b64, sampleRate, seconds) {
+  try {
+    status('正在生成音频指纹…');
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const pcm = new Int16Array(bytes.buffer);
+    let out;
+    if (sampleRate === 8000) {
+      out = new Float32Array(pcm.length);
+      for (let i = 0; i < pcm.length; i++) out[i] = pcm[i] / 32768;
+    } else {
+      const ratio = sampleRate / 8000;
+      const n = Math.floor(pcm.length / ratio);
+      out = new Float32Array(n);
+      for (let i = 0; i < n; i++) out[i] = pcm[Math.floor(i * ratio)] / 32768;
+    }
+    if (typeof GenerateFP !== 'function') {
+      fail('指纹引擎未加载');
+      return;
+    }
+    let done = false;
+    const timer = setTimeout(function () {
+      if (!done) { done = true; fail('指纹生成超时'); }
+    }, 20000);
+    GenerateFP(out).then(function (fp) {
+      done = true;
+      clearTimeout(timer);
+      try { LyraRecognition.onFingerprint(String(fp)); } catch (err) { fail(err); }
+    }).catch(function (err) {
+      done = true;
+      clearTimeout(timer);
+      fail(err);
+    });
+  } catch (e) {
+    fail(e);
+  }
+}
+status('识别引擎就绪');
+</script>
+</body>
+</html>

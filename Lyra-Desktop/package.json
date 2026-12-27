@@ -1,0 +1,72 @@
+{
+  "name": "lyra-desktop",
+  "productName": "Lyra",
+  "version": "2.6.6",
+  "description": "Lyra · 网易云音乐第三方桌面客户端（Windows）",
+  "main": "src/main/main.js",
+  "author": "Lyra",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "icons": "electron build/make-icons.js",
+    "test:smoke": "electron test/run.js test/smoke.js",
+    "dist": "electron-builder --win --x64"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.yunting.lyra",
+    "productName": "Lyra",
+    "copyright": "Lyra · 仅供个人学习与试听",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "build/icon.png",
+      "build/tray.png",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Lyra",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "artifactName": "Lyra-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Lyra-Portable-${version}.${ext}"
+    },
+    "afterPack": "build/after-pack.js"
+  }
+}
