@@ -1,7 +1,7 @@
 {
   "name": "lyra-desktop",
   "productName": "Lyra",
-  "version": "2.6.7",
+  "version": "2.6.8",
   "description": "Lyra · 网易云音乐第三方桌面客户端（Windows）",
   "main": "src/main/main.js",
   "author": "Lyra",
@@ -13,7 +13,7 @@
     "test:smoke": "electron test/run.js test/smoke.js",
     "test:update": "electron test/run.js test/update.js",
     "test:update-real": "electron test/run.js test/update-real.js",
-    "dist": "electron-builder --win --x64"
+    "dist": "electron-builder --win --x64 && electron-builder --win --ia32"
   },
   "dependencies": {
     "qrcode": "^1.5.4"
@@ -40,18 +40,8 @@
     "win": {
       "icon": "build/icon.ico",
       "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "portable",
-          "arch": [
-            "x64"
-          ]
-        }
+        "nsis",
+        "portable"
       ],
       "signAndEditExecutable": false
     },
@@ -64,10 +54,10 @@
       "shortcutName": "Lyra",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
-      "artifactName": "Lyra-Setup-${version}.${ext}"
+      "artifactName": "Lyra-Setup-${version}-${arch}.${ext}"
     },
     "portable": {
-      "artifactName": "Lyra-Portable-${version}.${ext}"
+      "artifactName": "Lyra-Portable-${version}-${arch}.${ext}"
     },
     "afterPack": "build/after-pack.js"
   }

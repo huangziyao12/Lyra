@@ -492,29 +492,57 @@
 
   /* ============================ 歌词 ============================ */
 
+  // 滚轮浏览：手动滚动时暂停自动跟随，停手约 3.6 秒后平滑回到当前歌词
+  let lyricBrowsing = false;
+  let lyricBrowseTimer = 0;
+
+  function stopLyricBrowsing() {
+    if (lyricBrowseTimer) { clearTimeout(lyricBrowseTimer); lyricBrowseTimer = 0; }
+    lyricBrowsing = false;
+    const wrap = $('#ovLyrics');
+    if (wrap) wrap.classList.remove('browsing');
+  }
+
+  function startLyricBrowsing() {
+    lyricBrowsing = true;
+    const wrap = $('#ovLyrics');
+    if (wrap) wrap.classList.add('browsing');
+    if (lyricBrowseTimer) clearTimeout(lyricBrowseTimer);
+    lyricBrowseTimer = setTimeout(() => {
+      lyricBrowseTimer = 0;
+      lyricBrowsing = false;
+      if (wrap) wrap.classList.remove('browsing');
+      updateLyricActive(true);
+    }, 3600);
+  }
+
   function renderLyrics() {
     const box = $('#lyricsScroll');
     if (!box) return;
+    stopLyricBrowsing();
     const st = Player.state;
     if (!st.current) {
       box.innerHTML = `<div class="lyrics-empty" style="position:static;padding:140px 0">选择一首歌曲，开始享受歌词</div>`;
-      box.style.transform = 'translateY(0)';
+      box.scrollTop = 0;
       return;
     }
     if (!st.lyrics) {
       box.innerHTML = `<div class="lyrics-empty" style="position:static;padding:140px 0"><span class="spinner" style="margin-right:8px"></span>歌词加载中…</div>`;
+      box.scrollTop = 0;
       return;
     }
     const lines = st.lyrics.lines || [];
     if (!lines.length) {
       box.innerHTML = `<div class="lyrics-empty" style="position:static;padding:140px 0">纯音乐 / 暂无歌词</div>`;
+      box.scrollTop = 0;
       return;
     }
     box.innerHTML = lines.map((l, i) => `<div class="lyric-line" data-i="${i}"><div class="l-text">${esc(l.text)}</div>${l.translation ? `<div class="l-tr">${esc(l.translation)}</div>` : ''}</div>`).join('');
-    updateLyricActive(true);
+    box.scrollTop = Math.max(0, box.scrollHeight / 2);
+    requestAnimationFrame(() => updateLyricActive(true, 'auto'));
   }
 
-  function updateLyricActive(force) {
+  function updateLyricActive(force, behavior) {
     const box = $('#lyricsScroll');
     if (!box) return;
     const st = Player.state;
@@ -527,11 +555,13 @@
       els[i].classList.toggle('active', i === idx);
       els[i].classList.toggle('near', idx >= 0 && Math.abs(i - idx) === 1);
     }
+    // 用户正在用滚轮浏览时只更新高亮，不抢滚动条
+    if (lyricBrowsing && !force) return;
     const active = els[idx] || els[0];
-    if (active) {
-      const offset = active.offsetTop + active.offsetHeight / 2;
-      box.style.transform = `translateY(${-offset}px)`;
-    }
+    if (!active) return;
+    const top = Math.max(0, Math.round(active.offsetTop + active.offsetHeight / 2 - box.clientHeight / 2));
+    if (Math.abs(box.scrollTop - top) < 2) return;
+    box.scrollTo({ top, behavior: behavior || 'smooth' });
   }
 
   /* ============================ 队列抽屉 ============================ */
@@ -568,12 +598,22 @@
 
   /* ============================ 全屏播放页 ============================ */
 
+  function syncPureButton() {
+    const pure = $('#playerOverlay').classList.contains('pure');
+    const btn = $('#ovPureLyrics');
+    if (!btn) return;
+    btn.classList.toggle('on', pure);
+    btn.textContent = pure ? '退出纯歌词' : '纯歌词';
+    btn.title = pure ? '返回唱片封面视图' : '只显示歌词';
+  }
+
   function openOverlay(pureLyrics) {
     if (pureLyrics) $('#playerOverlay').classList.add('pure');
     $('#playerOverlay').classList.add('open');
     document.body.classList.add('overlay-open');
     $('#playerOverlay').classList.toggle('playing', Player.state.playing);
-    updateLyricActive(true);
+    syncPureButton();
+    updateLyricActive(true, 'auto');
   }
 
   function closeOverlay() {
@@ -1123,6 +1163,7 @@
     document.addEventListener('player:update', (e) => {
       const type = e.detail && e.detail.type;
       if (type === 'track') {
+        stopLyricBrowsing();
         updateTrackUI();
         updatePlayUI();
         updateTimeUI();
@@ -1143,13 +1184,28 @@
         updateVolumeUI();
       }
     });
+    // 歌词滚轮浏览：手动滚动时暂停自动跟随，停手后回到当前歌词
+    const lyricsBox = $('#lyricsScroll');
+    lyricsBox.addEventListener('wheel', () => {
+      if (!lyricsBox.querySelector('.lyric-line')) return;
+      startLyricBrowsing();
+    }, { passive: true });
     // 歌词点击跳转
-    $('#lyricsScroll').addEventListener('click', (e) => {
+    lyricsBox.addEventListener('click', (e) => {
       const line = e.target.closest('.lyric-line');
       if (!line) return;
       const lines = Player.state.lyrics && Player.state.lyrics.lines;
       const i = Number(line.dataset.i);
-      if (lines && lines[i]) Player.seek(lines[i].time);
+      if (lines && lines[i]) {
+        stopLyricBrowsing();
+        Player.seek(lines[i].time);
+        updateLyricActive(true);
+      }
+    });
+    let resizeTimer = 0;
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => updateLyricActive(true, 'auto'), 160);
     });
   }
 
@@ -1213,13 +1269,14 @@
     $('#ovPureLyrics').onclick = () => {
       const ov = $('#playerOverlay');
       ov.classList.toggle('pure');
-      $('#ovPureLyrics').classList.toggle('on', ov.classList.contains('pure'));
-      setTimeout(() => updateLyricActive(true), 120);
+      syncPureButton();
+      setTimeout(() => updateLyricActive(true), 300);
     };
     $('#ovQuality').onclick = (e) => qualityMenu(e);
     $('#ovQueue').onclick = () => toggleQueue();
     $('#ovVolumeIcon').onclick = () => { Player.toggleMute(); persistVolume(); };
     $('#ovSpeed').onclick = (e) => {
+      e.stopPropagation();
       const speeds = [1, 1.25, 1.5, 2, 0.75];
       const next = speeds[(speeds.indexOf(Player.state.speed) + 1) % speeds.length];
       Player.setSpeed(next);

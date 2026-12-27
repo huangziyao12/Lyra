@@ -117,6 +117,16 @@ module.exports = async function (win) {
     check('compareVersions 2.10.0 > 2.9.9', updater.compareVersions('2.10.0', '2.9.9') === 1);
     check('pickAsset 优先 Setup', updater.pickAsset({ assets: [{ name: 'Lyra-Portable-9.exe' }, { name: 'Lyra-Setup-9.exe' }] }).name === 'Lyra-Setup-9.exe');
     check('pickAsset 回退 Portable', updater.pickAsset({ assets: [{ name: 'Lyra-Portable-9.exe' }] }).name === 'Lyra-Portable-9.exe');
+    check('pickAsset x64 选 -x64 附件', updater.pickAsset({ assets: [
+      { name: 'Lyra-Setup-2.6.8-ia32.exe' }, { name: 'Lyra-Setup-2.6.8-x64.exe' }, { name: 'Lyra-Portable-2.6.8-x64.exe' },
+    ] }, 'x64').name === 'Lyra-Setup-2.6.8-x64.exe');
+    check('pickAsset ia32 选 -ia32 附件', updater.pickAsset({ assets: [
+      { name: 'Lyra-Setup-2.6.8-x64.exe' }, { name: 'Lyra-Setup-2.6.8-ia32.exe' }, { name: 'Lyra-Portable-2.6.8-ia32.exe' },
+    ] }, 'ia32').name === 'Lyra-Setup-2.6.8-ia32.exe');
+    check('pickAsset x64 不误选 ia32', updater.pickAsset({ assets: [
+      { name: 'Lyra-Setup-2.6.8-ia32.exe' }, { name: 'Lyra-Portable-2.6.8-ia32.exe' },
+    ] }, 'x64') === null);
+    check('pickAsset 旧版无后缀附件兼容', updater.pickAsset({ assets: [{ name: 'Lyra-Setup-2.6.7.exe' }] }, 'ia32').name === 'Lyra-Setup-2.6.7.exe');
 
     // 2. 真实 GitHub（公开仓库，无 Token）：当前 2.6.6 应判定已是最新
     const real = await updater.check(true);

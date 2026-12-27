@@ -14,3 +14,4 @@ Desktop.ini
 .DS_Store
 # 安卓本地配置
 Lyra/local.properties
+Lyra-Android-*.apk

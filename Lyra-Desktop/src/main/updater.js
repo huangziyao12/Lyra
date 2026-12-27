@@ -116,12 +116,22 @@ function compareVersions(a, b) {
   return 0;
 }
 
-function pickAsset(release) {
+function pickAsset(release, arch = process.arch) {
   const assets = Array.isArray(release.assets) ? release.assets : [];
-  const setup = assets.find((a) => /^Lyra-Setup-.*\.exe$/i.test(a.name || ''));
-  if (setup) return setup;
-  const portable = assets.find((a) => /^Lyra-Portable-.*\.exe$/i.test(a.name || ''));
-  return portable || null;
+  const want = arch === 'ia32' ? 'ia32' : 'x64';
+  const other = want === 'ia32' ? 'x64' : 'ia32';
+  const pick = (kind) => {
+    const re = new RegExp('^Lyra-' + kind + '-.*\\.exe$', 'i');
+    const list = assets.filter((a) => re.test(a.name || ''));
+    if (!list.length) return null;
+    // 优先同架构附件：Lyra-Setup-2.6.8-x64.exe / Lyra-Setup-2.6.8-ia32.exe
+    const exact = list.find((a) => new RegExp('-' + want + '\\.exe$', 'i').test(a.name || ''));
+    if (exact) return exact;
+    // 兼容旧版不带架构后缀的附件（v2.6.7 之前只有 x64）
+    const plain = list.find((a) => !new RegExp('-' + other + '\\.exe$', 'i').test(a.name || ''));
+    return plain || null;
+  };
+  return pick('Setup') || pick('Portable');
 }
 
 /* ------------------------------ 状态 ------------------------------ */

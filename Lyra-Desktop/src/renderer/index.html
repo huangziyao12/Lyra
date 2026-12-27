@@ -164,8 +164,7 @@
         <button class="icon-btn" id="ovClose" title="收起"><svg><use href="#i-chevron-down"/></svg></button>
         <div class="ov-top-title">正在播放</div>
         <div class="ov-top-right">
-          <button class="ghost-btn" id="ovPureLyrics">纯歌词</button>
-          <button class="chip-btn" id="ovQuality">极高</button>
+          <button class="ghost-btn" id="ovPureLyrics" title="只显示歌词">纯歌词</button>
         </div>
       </header>
       <div class="ov-main" id="ovMain">
@@ -188,6 +187,7 @@
         </div>
         <div class="ov-lyrics" id="ovLyrics">
           <div class="lyrics-scroll" id="lyricsScroll"></div>
+          <div class="lyrics-hint" id="lyricsHint">滚轮浏览中 · 稍候回到当前歌词</div>
         </div>
       </div>
       <footer class="ov-bottom">
@@ -206,7 +206,8 @@
             <button class="icon-btn big" id="ovNext" title="下一首"><svg><use href="#i-next"/></svg></button>
           </div>
           <div class="ov-ctrl-right">
-            <button class="ghost-btn" id="ovSpeed">1.0x</button>
+            <button class="chip-btn" id="ovQuality" title="音质">极高</button>
+            <button class="ghost-btn" id="ovSpeed" title="倍速">1.0x</button>
             <button class="icon-btn" id="ovQueue" title="播放队列"><svg><use href="#i-queue"/></svg></button>
             <button class="icon-btn" id="ovVolumeIcon" title="静音"><svg><use href="#i-volume"/></svg></button>
             <div class="slider slim" id="ovVolume"><div class="slider-track"><div class="slider-fill"></div></div><div class="slider-thumb"></div></div>
