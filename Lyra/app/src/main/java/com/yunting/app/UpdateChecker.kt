@@ -13,6 +13,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -33,7 +34,8 @@ import kotlin.math.min
 /**
  * GitHub Releases 在线更新（公开仓库无需 Token）。
  *
- * - 检查：README 的 latest Release，按 tag_name 与当前 versionName 做 semver 比较，取附件里的 Lyra-*.apk；
+ * - 检查：遍历 GitHub Releases 列表（跳过 draft/pre-release 与不带 APK 的纯桌面版发布），
+ *        按 tag_name 与当前 versionName 做 semver 比较，取带 .apk 附件的最高版本；
  *         API 直连失败自动走镜像前缀重试。
  * - 下载：先并发测速镜像（ghproxy.net / gh-proxy.com / hk.gh-proxy.com / ghfast.top / ghproxy.cfd）与 GitHub 直连；
  *         大文件（≥2MB）且镜像支持 Range 时按 2MB 分段、最多 4 条连接并发拉取；连接卡住/过慢自动换源续传；
@@ -41,6 +43,7 @@ import kotlin.math.min
  */
 object UpdateChecker {
     private const val REPO = "huangziyao12/Lyra"
+    private const val API_LIST_URL = "https://api.github.com/repos/$REPO/releases?per_page=30"
     private const val API_URL = "https://api.github.com/repos/$REPO/releases/latest"
     private const val RELEASE_PAGE = "https://github.com/$REPO/releases/latest"
     private const val UA = "Lyra-Android-Updater/1.0"
@@ -119,57 +122,87 @@ object UpdateChecker {
     private fun findUpdate(context: Context): UpdateInfo? {
         val current = currentVersion(context)
         val urls = ArrayList<String>()
-        urls.add(API_URL)
-        for ((prefix, _) in MIRRORS) urls.add(prefix + API_URL)
+        urls.add(API_LIST_URL)
+        for ((prefix, _) in MIRRORS) urls.add(prefix + API_LIST_URL)
         var lastErr: Exception? = null
-        var release: JSONObject? = null
+        var releases: JSONArray? = null
         for (u in urls) {
             try {
-                val obj = JSONObject(getText(u))
-                if (obj.optString("tag_name").isNotBlank()) {
-                    release = obj
+                val arr = JSONArray(getText(u))
+                if (arr.length() > 0) {
+                    releases = arr
                     break
                 }
             } catch (e: Exception) {
                 lastErr = e
             }
         }
-        val rel = release ?: throw (lastErr ?: IllegalStateException("网络异常"))
-        val tag = rel.optString("tag_name").trim()
-        val version = tag.trimStart('v', 'V')
-        if (compareVersion(version, current) <= 0) return null
-
-        // 选附件：优先带版本号的 Lyra-*.apk，其次任意 .apk；多个时取版本最高
-        var best: JSONObject? = null
-        var bestVer = ""
-        val assets = rel.optJSONArray("assets")
-        if (assets != null) {
-            for (i in 0 until assets.length()) {
-                val a = assets.optJSONObject(i) ?: continue
-                val n = a.optString("name")
-                if (!n.endsWith(".apk", ignoreCase = true)) continue
-                val v = apkVersion(n) ?: version
-                if (best == null || compareVersion(v, bestVer) > 0) {
-                    best = a
-                    bestVer = v
+        // 列表接口整体不可用时退回 latest 单个 Release
+        if (releases == null) {
+            val single = ArrayList<String>()
+            single.add(API_URL)
+            for ((prefix, _) in MIRRORS) single.add(prefix + API_URL)
+            for (u in single) {
+                try {
+                    val obj = JSONObject(getText(u))
+                    if (obj.optString("tag_name").isNotBlank()) {
+                        releases = JSONArray().put(obj)
+                        break
+                    }
+                } catch (e: Exception) {
+                    lastErr = e
                 }
             }
         }
-        val asset = best ?: error("最新发布缺少 APK 附件")
-        val assetVersion = bestVer.ifBlank { version }
-        if (compareVersion(assetVersion, current) <= 0) return null
-        val digest = asset.optString("digest").trim().removePrefix("sha256:").lowercase()
-        return UpdateInfo(
-            version = assetVersion,
-            tag = tag,
-            name = rel.optString("name", "Lyra $assetVersion"),
-            notes = rel.optString("body", ""),
-            pageUrl = rel.optString("html_url", RELEASE_PAGE).ifBlank { RELEASE_PAGE },
-            assetName = asset.optString("name"),
-            assetUrl = asset.optString("browser_download_url"),
-            size = asset.optLong("size", 0L),
-            sha256 = digest,
-        )
+        val list = releases ?: throw (lastErr ?: IllegalStateException("网络异常"))
+
+        // 从新到旧遍历所有正式 Release：桌面端更新版本可能不带 APK，跳过它们，找带 .apk 附件的最高版本
+        var bestInfo: UpdateInfo? = null
+        var bestVer = ""
+        for (i in 0 until list.length()) {
+            val rel = list.optJSONObject(i) ?: continue
+            if (rel.optBoolean("draft", false) || rel.optBoolean("prerelease", false)) continue
+            val tag = rel.optString("tag_name").trim()
+            if (tag.isBlank()) continue
+            val version = tag.trimStart('v', 'V')
+            if (compareVersion(version, current) <= 0) continue
+
+            // 选附件：优先带版本号的 Lyra-*.apk，其次任意 .apk；多个时取版本最高
+            var best: JSONObject? = null
+            var bestVerInRel = ""
+            val assets = rel.optJSONArray("assets")
+            if (assets != null) {
+                for (j in 0 until assets.length()) {
+                    val a = assets.optJSONObject(j) ?: continue
+                    val n = a.optString("name")
+                    if (!n.endsWith(".apk", ignoreCase = true)) continue
+                    val v = apkVersion(n) ?: version
+                    if (best == null || compareVersion(v, bestVerInRel) > 0) {
+                        best = a
+                        bestVerInRel = v
+                    }
+                }
+            }
+            val asset = best ?: continue
+            val assetVersion = bestVerInRel.ifBlank { version }
+            if (compareVersion(assetVersion, current) <= 0) continue
+            if (bestInfo == null || compareVersion(assetVersion, bestVer) > 0) {
+                bestVer = assetVersion
+                val digest = asset.optString("digest").trim().removePrefix("sha256:").lowercase()
+                bestInfo = UpdateInfo(
+                    version = assetVersion,
+                    tag = tag,
+                    name = rel.optString("name", "Lyra $assetVersion"),
+                    notes = rel.optString("body", ""),
+                    pageUrl = rel.optString("html_url", RELEASE_PAGE).ifBlank { RELEASE_PAGE },
+                    assetName = asset.optString("name"),
+                    assetUrl = asset.optString("browser_download_url"),
+                    size = asset.optLong("size", 0L),
+                    sha256 = digest,
+                )
+            }
+        }
+        return bestInfo
     }
 
     private fun showUpdateDialog(activity: Activity, info: UpdateInfo) {
