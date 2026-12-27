@@ -11,17 +11,29 @@ android {
         applicationId = "com.yunting.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 66
-        versionName = "2.6.6"
+        versionCode = 67
+        versionName = "2.6.7"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
         resourceConfigurations += listOf("zh", "en")
     }
 
+    signingConfigs {
+        // 固定发布签名（随仓库公开，保证每个版本签名一致、可覆盖安装升级）
+        create("lyra") {
+            storeFile = rootProject.file("keystore/lyra.p12")
+            storePassword = "lyra123456"
+            keyAlias = "lyra"
+            keyPassword = "lyra123456"
+            storeType = "PKCS12"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("lyra")
         }
     }
 

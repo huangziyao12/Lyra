@@ -1,6 +1,6 @@
 # Lyra · 网易云第三方客户端
 
-原生 Android 客户端，使用 Kotlin + 平台 View 实现，包名 `com.yunting.app`，当前版本 **2.6.6**。
+原生 Android 客户端，使用 Kotlin + 平台 View 实现，包名 `com.yunting.app`，当前版本 **2.6.7**。
 
 > 非网易云音乐官方客户端，仅供个人学习、开发与试听。歌曲版权归网易云音乐及版权方所有。
 
@@ -13,7 +13,7 @@
 - 播放页：黑胶唱片、歌词居中/翻译、纯歌词模式、进度条、音质切换
 - 下载到 `Download/云听`，支持多选、批量下载、暂停/继续、失败重试、转 MP3
 - 听歌识曲（内置 WASM 音频指纹）
-- 蓝奏云自动检查更新，可保存到下载目录、复用安装包、系统安装或分享给第三方安装器
+- GitHub Releases 自动检查更新（公开仓库免 Token），下载前自动测速镜像并多源分段并发加速，可保存到下载目录、复用安装包、系统安装或分享给第三方安装器
 - Android 8.x 液态玻璃兼容降级
 - 播放内核：ExoPlayer（Media3）与系统 MediaPlayer
 - 超清母带：兼容代理 / 官方直链两种模式
@@ -43,5 +43,5 @@ printf 'sdk.dir=/opt/android-sdk\n' > local.properties
 ## 注意
 
 - 应用使用网易云音乐非官方接口，接口可能随官方调整失效。
-- 更新地址与分享密码写在 `UpdateChecker.kt`，换发布地址时需要同步修改。
-- 当前工程按本机环境保留了 `gradle.properties` 中的 aapt2 路径，换机器构建时请按本机 SDK 调整。
+- 更新源为 GitHub 仓库 `huangziyao12/Lyra` 的 Releases（`UpdateChecker.kt` 中的 `REPO`），发版时把 `Lyra-<版本号>.apk` 作为附件上传即可；`Lyra/ci/android-build.yml`（复制到 `.github/workflows/` 即启用）会在推送 `Lyra/` 相关改动或打 `v*` 标签时自动构建，打标签还会把 APK 附到对应 Release。
+- 发布版使用仓库内固定签名 `keystore/lyra.p12`，保证每个版本可覆盖安装升级。

@@ -1,0 +1,52 @@
+name: Android Build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Lyra/**"
+      - ".github/workflows/android-build.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build release APK
+        working-directory: Lyra
+        run: gradle assembleRelease --no-daemon -Psdk.dir="${ANDROID_HOME}"
+
+      - name: Collect APK
+        id: collect
+        run: |
+          VER=$(grep -oE 'versionName = "[^"]+"' Lyra/app/build.gradle.kts | head -1 | cut -d'"' -f2)
+          mkdir -p dist
+          cp "Lyra/app/build/outputs/apk/release/app-release.apk" "dist/Lyra-${VER}.apk"
+          sha256sum "dist/Lyra-${VER}.apk" | tee "dist/Lyra-${VER}.apk.sha256"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          ls -la dist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lyra-Android-${{ steps.collect.outputs.version }}
+          path: dist/Lyra-${{ steps.collect.outputs.version }}.apk
+
+      - name: Attach APK to GitHub Release (tag push)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Lyra-${{ steps.collect.outputs.version }}.apk

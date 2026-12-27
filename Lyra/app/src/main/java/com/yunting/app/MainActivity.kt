@@ -1279,7 +1279,7 @@ class MainActivity : Activity(), PlayerController.Listener {
         }
         updateRow.addView(UI.column(this).apply {
             addView(UI.text(this@MainActivity, "检查更新", 14.5f, C.TEXT))
-            addView(UI.text(this@MainActivity, "从蓝奏云获取最新安装包", 10.5f, C.MUTED).apply {
+            addView(UI.text(this@MainActivity, "从 GitHub Releases 获取最新安装包（自动镜像加速）", 10.5f, C.MUTED).apply {
                 setPadding(0, UI.dp(3), 0, 0)
             })
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
