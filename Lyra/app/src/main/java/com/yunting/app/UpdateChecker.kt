@@ -455,8 +455,12 @@ object UpdateChecker {
         if (part.exists()) part.delete()
         onProgress("正在连接蓝奏云…")
         LanzouUpdater.download(entry, part, info.size) { pos, speed, total, note ->
-            val pct = if (total > 0) (pos * 100 / total).coerceAtMost(99L) else 0L
-            onProgress("${note}下载\n$pct%  ${fmtBytes(pos)} / ${fmtBytes(total)}  ${fmtBytes(speed)}/s")
+            if (total > 0) {
+                val pct = (pos * 100 / total).coerceAtMost(99L)
+                onProgress("${note}下载\n$pct%  ${fmtBytes(pos)} / ${fmtBytes(total)}  ${fmtBytes(speed)}/s")
+            } else {
+                onProgress("${note}下载\n${fmtBytes(pos)}  ${fmtBytes(speed)}/s")
+            }
         }
         verifyAndCommit(info, part, target)
     }

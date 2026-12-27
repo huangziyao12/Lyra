@@ -205,8 +205,7 @@ object LanzouUpdater {
                                     winTime = now
                                     winBytes = pos
                                 }
-                                val total = if (knownTotal > 0) knownTotal else pos
-                                onProgress(pos, speed, total, "蓝奏云")
+                                onProgress(pos, speed, knownTotal, "蓝奏云")
                             }
                         }
                     }
@@ -216,7 +215,7 @@ object LanzouUpdater {
                 val head = ByteArray(4)
                 part.inputStream().use { it.read(head) }
                 if (!(head[0] == 0x50.toByte() && head[1] == 0x4B.toByte())) error("蓝奏云返回的不是 APK")
-                onProgress(pos, 0L, if (knownTotal > 0) knownTotal else pos, "蓝奏云")
+                onProgress(pos, 0L, knownTotal, "蓝奏云")
                 return
             } catch (e: Throwable) {
                 lastAttemptErr = e
@@ -363,7 +362,7 @@ object LanzouUpdater {
                 conn.disconnect()
                 if (loc.isNullOrBlank()) error("跳转地址缺失")
                 currentUrl = resolveUrl(currentUrl, loc)
-                currentReferer = currentUrl
+                // 保持最初的 Referer（与浏览器 302 跳转后仍带原页 Referer 的行为一致）
                 hops++
                 continue
             }
