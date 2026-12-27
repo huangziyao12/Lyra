@@ -1,0 +1,48 @@
+真实镜像下载测试 2026/12/27 15:42:14
+真实附件: Lyra-Setup-2.6.6.exe 78.6MB sha256:7e02a684ea71bbc43a412a3902d3a63374a5a16984a220804ea3904c32924ef3
+附件直链: https://github.com/huangziyao12/Lyra/releases/download/v2.6.6/Lyra-Setup-2.6.6.exe
+check: available 9.9.9 asset size 82378723
+  [0.0s] downloading mirror=- pct=0.0% recv=0.0MB speed=0.00MB/s 
+  [5.2s] downloading mirror=- pct=0.0% recv=0.0MB speed=0.00MB/s 
+  [9.1s] downloading mirror=parallel pct=0.0% recv=0.0MB speed=0.00MB/s 
+  [14.3s] downloading mirror=parallel pct=2.9% recv=2.3MB speed=0.65MB/s 
+  [19.5s] downloading mirror=parallel pct=6.2% recv=4.8MB speed=0.52MB/s 
+下载中: pct=8.3% mirror=多源并发 · ghproxy.net / GitHub 直连 speed=0.49MB/s sources=["ghproxy.cfd","ghproxy.net","GitHub 直连","gh-proxy.com（不可用）","hk.gh-proxy.com（不可用）","ghfast.top（不可用）"]
+  [24.6s] downloading mirror=parallel pct=9.1% recv=7.1MB speed=0.50MB/s 
+  [29.7s] downloading mirror=parallel pct=12.3% recv=9.7MB speed=0.39MB/s 
+  [34.9s] downloading mirror=parallel pct=13.6% recv=10.7MB speed=0.08MB/s 
+  [40.1s] downloading mirror=parallel pct=17.0% recv=13.4MB speed=0.12MB/s 
+  [45.2s] downloading mirror=parallel pct=19.1% recv=15.0MB speed=0.38MB/s 
+  [50.4s] downloading mirror=parallel pct=21.1% recv=16.6MB speed=0.29MB/s 
+  [55.5s] downloading mirror=parallel pct=24.9% recv=19.5MB speed=0.37MB/s 
+  [60.6s] downloading mirror=parallel pct=28.0% recv=22.0MB speed=0.59MB/s 
+  [65.8s] downloading mirror=parallel pct=33.0% recv=25.9MB speed=0.30MB/s 
+  [71.0s] downloading mirror=parallel pct=37.7% recv=29.7MB speed=0.40MB/s 
+  [76.2s] downloading mirror=parallel pct=40.7% recv=31.9MB speed=0.47MB/s 
+  [81.4s] downloading mirror=parallel pct=42.8% recv=33.6MB speed=0.25MB/s 
+  [86.5s] downloading mirror=parallel pct=46.5% recv=36.6MB speed=0.58MB/s 
+  [91.6s] downloading mirror=parallel pct=49.6% recv=39.0MB speed=0.35MB/s 
+  [96.8s] downloading mirror=parallel pct=52.5% recv=41.2MB speed=0.43MB/s 
+  [102.0s] downloading mirror=parallel pct=54.4% recv=42.8MB speed=0.16MB/s 
+  [107.1s] downloading mirror=parallel pct=60.8% recv=47.7MB speed=0.31MB/s 
+  [112.3s] downloading mirror=parallel pct=64.4% recv=50.6MB speed=0.39MB/s 
+  [117.4s] downloading mirror=parallel pct=68.7% recv=53.9MB speed=0.61MB/s 
+  [122.6s] downloading mirror=parallel pct=71.0% recv=55.8MB speed=0.36MB/s 
+  [127.8s] downloading mirror=parallel pct=72.9% recv=57.3MB speed=0.42MB/s 
+  [133.0s] downloading mirror=parallel pct=77.4% recv=60.8MB speed=0.24MB/s 
+  [138.1s] downloading mirror=parallel pct=80.3% recv=63.1MB speed=0.40MB/s 
+  [143.4s] downloading mirror=parallel pct=82.1% recv=64.5MB speed=0.20MB/s 
+  [148.5s] downloading mirror=parallel pct=83.6% recv=65.7MB speed=0.25MB/s 
+  [153.7s] downloading mirror=parallel pct=87.9% recv=69.1MB speed=0.38MB/s 
+  [158.8s] downloading mirror=parallel pct=91.2% recv=71.7MB speed=0.58MB/s 
+  [164.0s] downloading mirror=parallel pct=92.8% recv=72.9MB speed=0.20MB/s 
+  [169.2s] downloading mirror=parallel pct=94.5% recv=74.2MB speed=0.28MB/s 
+  [174.4s] downloading mirror=parallel pct=96.9% recv=76.1MB speed=0.51MB/s 
+  [179.6s] downloading mirror=parallel pct=97.2% recv=76.4MB speed=0.03MB/s 
+  [184.9s] downloading mirror=parallel pct=97.4% recv=76.5MB speed=0.02MB/s 
+  [190.1s] downloading mirror=parallel pct=99.4% recv=78.1MB speed=0.44MB/s 
+  [192.2s] downloaded mirror=parallel pct=100.0% recv=78.6MB speed=0.00MB/s 
+结果: downloaded mirror=parallel 多源并发 · ghproxy.net / GitHub 直连 err=-
+耗时: 192.2s 平均速度: 0.41MB/s 备选源顺序: ["ghproxy.cfd","ghproxy.net","GitHub 直连","gh-proxy.com（不可用）","hk.gh-proxy.com（不可用）","ghfast.top（不可用）"]
+文件存在: true SHA256 与 GitHub digest 一致: true
+VERDICT: PASS

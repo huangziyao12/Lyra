@@ -5,6 +5,7 @@ const fs = require('fs');
 const store = require('./store');
 const { api, ApiError } = require('./api');
 const downloads = require('./downloads');
+const updater = require('./updater');
 
 const isDev = !app.isPackaged;
 let mainWindow = null;
@@ -364,12 +365,23 @@ function registerIpc() {
     store.save(true);
     return true;
   });
+
+  /* -------- 在线更新 -------- */
+  ipcMain.handle('update:state', () => updater.snapshot());
+  ipcMain.handle('update:check', (_e, manual) => updater.check(!!manual));
+  ipcMain.handle('update:download', () => updater.download());
+  ipcMain.handle('update:install', () => updater.install());
+  ipcMain.handle('update:openRelease', (_e, url) => {
+    const target = /^https:\/\/github\.com\//i.test(url || '') ? url : updater.RELEASE_PAGE;
+    shell.openExternal(target);
+  });
 }
 
 /* ------------------------------ 启动 ------------------------------ */
 
 downloads.init();
 downloads.setOnChange((list) => sendToRenderer('downloads:update', list));
+updater.init({ onChange: (st) => sendToRenderer('update:state', st) });
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
@@ -378,6 +390,7 @@ app.whenReady().then(() => {
   createWindow();
   try { createTray(); } catch (e) { console.warn('[tray]', e.message); }
   registerMediaKeys();
+  updater.scheduleAutoCheck();
 });
 
 app.on('before-quit', () => {

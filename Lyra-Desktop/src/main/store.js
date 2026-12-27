@@ -21,6 +21,8 @@ function defaults() {
       playMode: 'list',
       volume: 0.8,
       defaultPlaylist: 'liked',
+      autoCheckUpdate: true,
+      updateMirror: true,
     },
     likedIds: [],
     likedSongs: {},

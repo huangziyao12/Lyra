@@ -891,6 +891,17 @@ window.Views = (() => {
             <span class="tag tag-local">已开启</span>
           </div>
         </div>
+        <div class="setting-card">
+          <h3>${icon('sync')}更新与下载加速</h3>
+          <div class="setting-row">
+            <div><div class="setting-label">自动检查更新</div><div class="setting-desc">启动 6 秒后检查 GitHub 最新版本，6 小时内不重复检查</div></div>
+            <button class="ghost-btn" id="updAuto">已开启</button>
+          </div>
+          <div class="setting-row">
+            <div><div class="setting-label">镜像自动加速</div><div class="setting-desc">并发测速 gh-proxy / ghproxy.net 等镜像并自动选最快的源，失败自动切换、断点续传</div></div>
+            <button class="ghost-btn" id="updMirror">已开启</button>
+          </div>
+        </div>
         <div class="setting-card wide">
           <h3>${icon('settings')}快捷键</h3>
           <div class="kbd-list">
@@ -910,6 +921,13 @@ window.Views = (() => {
             <div class="about-cell"><span>运行环境</span><b>Electron ${esc(info.electron)}</b></div>
             <div class="about-cell"><span>内核</span><b>Chromium ${esc(info.chrome)}</b></div>
             <div class="about-cell"><span>Node.js</span><b>${esc(info.node)}</b></div>
+          </div>
+          <div class="update-box">
+            <div class="update-info">
+              <div class="setting-label">在线更新</div>
+              <div class="setting-desc" id="updateStatus">尚未检查更新</div>
+            </div>
+            <button class="btn btn-sm btn-primary" id="setCheckUpdate" style="flex:none">${icon('sync')}检查更新</button>
           </div>
           <p class="form-hint" style="margin:14px 0 0">Lyra 是网易云音乐的第三方非官方桌面客户端，由 Android 版 2.6.6 迁移优化而来，仅供个人学习与试听使用，歌曲版权归网易云音乐及版权方所有。使用非官方接口，若官方接口调整导致部分功能失效属正常现象。</p>
         </div>
@@ -938,6 +956,29 @@ window.Views = (() => {
       if (dir) { App.state.store.downloadDir = dir; toast('下载目录已更新', 'ok'); App.reload(); }
     };
     $('#setOpenDir', el).onclick = () => lyra.invoke('shell:openPath', App.state.store.downloadDir);
+
+    const chk = $('#setCheckUpdate', el);
+    if (chk) chk.onclick = async () => {
+      chk.disabled = true;
+      try { await App.checkForUpdates(true); } finally { chk.disabled = false; App.syncUpdateSettingsUI(); }
+    };
+    const autoBtn = $('#updAuto', el);
+    if (autoBtn) autoBtn.onclick = async () => {
+      const v = !(App.state.store.settings.autoCheckUpdate !== false);
+      App.state.store.settings.autoCheckUpdate = v;
+      await lyra.invoke('store:set', { settings: { autoCheckUpdate: v } });
+      App.syncUpdateSettingsUI();
+      toast(v ? '已开启自动检查更新' : '已关闭自动检查更新', 'ok', 1600);
+    };
+    const mirBtn = $('#updMirror', el);
+    if (mirBtn) mirBtn.onclick = async () => {
+      const v = !(App.state.store.settings.updateMirror !== false);
+      App.state.store.settings.updateMirror = v;
+      await lyra.invoke('store:set', { settings: { updateMirror: v } });
+      App.syncUpdateSettingsUI();
+      toast(v ? '已开启镜像自动加速' : '已关闭镜像加速，仅使用 GitHub 直连', 'ok', 1800);
+    };
+    App.syncUpdateSettingsUI();
   }
 
   return {

@@ -19,6 +19,7 @@
     doneSongIds: new Set(),
     userPlaylists: [],
     onDownloads: null,
+    update: null,
   };
 
   const App = {
@@ -30,6 +31,7 @@
     downloadSong, refreshPlaylists, refreshDownloads, renderSidebar, renderTopUser,
     applyTheme, updateQualityLabels, songMenu, playlistMenu, openLogin, closeModal,
     openCreatePlaylist, openAddToPlaylist, confirmDialog, showMenu,
+    checkForUpdates, showUpdateDialog, updateStatusText, syncUpdateSettingsUI, onUpdateState,
   };
   window.App = App;
 
@@ -53,6 +55,8 @@
     bindStaticEvents();
     bindPlayerEvents();
     refreshDownloads();
+    lyra.on('update:state', (st) => onUpdateState(st));
+    lyra.invoke('update:state').then((st) => { if (st) onUpdateState(st); }).catch(() => {});
     renderSidebar();
     renderTopUser();
     updateQualityLabels();
@@ -578,6 +582,176 @@
     toggleQueue(false);
   }
 
+  /* ============================ 在线更新 ============================ */
+
+  let updateModalEl = null;
+  const RELEASE_PAGE = 'https://github.com/huangziyao12/Lyra/releases/latest';
+
+  function updateStatusText(st) {
+    if (!st) return '尚未检查';
+    const ver = st.latest ? st.latest.version : '';
+    switch (st.status) {
+      case 'checking': return '正在检查更新…';
+      case 'up-to-date': return `已是最新版本 v${st.currentVersion}`;
+      case 'available': return `发现新版本 v${ver}`;
+      case 'downloading': {
+        const p = st.progress || {};
+        const pct = p.total ? Math.round(p.percent || 0) : 0;
+        return `正在下载 v${ver} … ${pct}%${p.mirrorName ? ' · ' + p.mirrorName : ''}`;
+      }
+      case 'downloaded': return `新版本 v${ver} 已下载并通过校验，等待安装`;
+      case 'installing': return '正在启动安装程序…';
+      case 'error': return st.error || '检查更新失败';
+      case 'idle': return `当前版本 v${st.currentVersion || ''}，点击右侧检查更新`;
+      default: return '尚未检查';
+    }
+  }
+
+  function renderUpdatePill() {
+    const el = $('#sideUpdate');
+    if (!el) return;
+    const st = S.update;
+    const show = !!(st && ['available', 'downloading', 'downloaded', 'installing'].includes(st.status));
+    el.style.display = show ? '' : 'none';
+    if (!show) return;
+    const text = $('#sideUpdateText', el);
+    const pct = $('#sideUpdatePct', el);
+    el.classList.toggle('busy', st.status === 'downloading' || st.status === 'installing');
+    if (st.status === 'available') { text.textContent = `发现新版本 v${st.latest.version}`; pct.textContent = 'NEW'; }
+    else if (st.status === 'downloading') { text.textContent = '更新下载中'; pct.textContent = `${Math.round((st.progress && st.progress.percent) || 0)}%`; }
+    else if (st.status === 'downloaded') { text.textContent = '更新已就绪 · 点击安装'; pct.textContent = '✓'; }
+    else { text.textContent = '正在安装更新…'; pct.textContent = ''; }
+  }
+
+  function formatNotes(md) {
+    let t = String(md || '').trim();
+    if (!t) return '<p>本次更新暂无详细说明。</p>';
+    t = t.replace(/\r/g, '').replace(/^#{1,6}\s*/gm, '').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1').replace(/^\s*[-*]\s+/gm, '• ');
+    return '<p>' + esc(t).replace(/\n/g, '<br/>') + '</p>';
+  }
+
+  function refreshUpdateModal() {
+    if (!updateModalEl || !document.body.contains(updateModalEl)) return;
+    const st = S.update || {};
+    const body = $('#updBody', updateModalEl);
+    const btn = $('#updAction', updateModalEl);
+    if (!body || !btn) return;
+    const latest = st.latest;
+    let html = '';
+    if (st.status === 'up-to-date') {
+      html = `<div class="upd-hero ok">${icon('check')}<div><b>已是最新版本</b><span>当前版本 v${esc(st.currentVersion)}，你正在使用最新版 Lyra Desktop。</span></div></div>`;
+      btn.disabled = true; btn.textContent = '已是最新';
+    } else if (st.status === 'idle' || (!st.status && !latest)) {
+      html = `<div class="upd-hero">${icon('sync')}<div><b>检查更新</b><span>当前版本 v${esc(st.currentVersion || '')}，从 GitHub 获取最新版本并自动选择最快的镜像下载。</span></div></div>`;
+      btn.disabled = false; btn.textContent = '立即检查';
+    } else if (st.status === 'checking' || (!latest && st.status !== 'error')) {
+      html = `<div class="upd-hero">${icon('sync')}<div><b>正在检查更新…</b><span>当前版本 v${esc(st.currentVersion || '')}</span></div></div>`;
+      btn.disabled = true; btn.textContent = '检查中…';
+    } else if (st.status === 'error' && !latest) {
+      html = `<div class="upd-hero err">${icon('close')}<div><b>检查更新失败</b><span>${esc(st.error || '网络异常')}</span></div></div>`;
+      btn.disabled = false; btn.textContent = '重试检查';
+    } else {
+      const a = latest.asset || {};
+      html = `<div class="upd-hero">${icon('download')}<div><b>发现新版本 v${esc(latest.version)}</b><span>当前 v${esc(st.currentVersion)} → 最新 v${esc(latest.version)}${a.size ? ' · 安装包 ' + fmtBytes(a.size) : ''}</span></div></div>`;
+      html += `<div class="upd-notes">${formatNotes(latest.notes)}</div>`;
+      const p = st.progress || {};
+      if (st.status === 'downloading') {
+        const pct = p.total ? Math.min(100, p.percent || 0) : 0;
+        html += `<div class="upd-progress"><div class="upd-bar"><i style="width:${pct.toFixed(1)}%"></i></div><div class="upd-meta"><span>${esc(p.mirrorName || '正在连接…')}</span><span>${pct.toFixed(0)}%${p.total ? ' · ' + fmtBytes(p.received) + ' / ' + fmtBytes(p.total) : ''}${p.speed ? ' · ' + fmtBytes(p.speed) + '/s' : ''}</span></div></div>`;
+        btn.disabled = true; btn.textContent = '正在下载…';
+      } else if (st.status === 'downloaded') {
+        html += `<div class="upd-progress"><div class="upd-bar"><i style="width:100%"></i></div><div class="upd-meta"><span>${esc(p.mirrorName ? '下载源：' + p.mirrorName : '下载完成')} · SHA256 已校验</span><span>100%</span></div></div>`;
+        btn.disabled = false; btn.textContent = '立即安装并重启';
+      } else if (st.status === 'installing') {
+        btn.disabled = true; btn.textContent = '正在启动安装程序…';
+      } else if (st.status === 'error') {
+        html += `<div class="upd-err">${icon('close')}<span>${esc(st.error || '下载失败')}</span></div>`;
+        btn.disabled = false; btn.textContent = '重试下载';
+      } else {
+        btn.disabled = false; btn.textContent = '立即更新';
+      }
+    }
+    body.innerHTML = html;
+    const rel = $('#updRelease', updateModalEl);
+    if (rel) rel.style.display = (latest && latest.pageUrl) ? '' : 'none';
+  }
+
+  function syncUpdateSettingsUI() {
+    const el = $('#updateStatus');
+    if (el) {
+      const st = S.update;
+      el.textContent = updateStatusText(st);
+      el.classList.toggle('err', !!(st && st.status === 'error'));
+      el.classList.toggle('ok', !!(st && (st.status === 'up-to-date' || st.status === 'downloaded')));
+    }
+    const s = S.store.settings || {};
+    [['#updAuto', s.autoCheckUpdate !== false], ['#updMirror', s.updateMirror !== false]].forEach(([sel, on]) => {
+      const b = $(sel);
+      if (b) { b.classList.toggle('on', on); b.textContent = on ? '已开启' : '已关闭'; }
+    });
+  }
+
+  function onUpdateState(st) {
+    if (!st) return;
+    const prev = S.update ? S.update.status : '';
+    S.update = st;
+    renderUpdatePill();
+    if (st.status === 'available' && prev && prev !== 'available' && prev !== 'checking' && !updateModalEl) {
+      toast(`发现新版本 v${st.latest.version}，点击左侧「发现新版本」即可更新`, 'ok', 3400);
+    }
+    if (st.status === 'error' && prev === 'downloading' && !updateModalEl) toast(st.error || '更新下载失败', 'err', 3600);
+    refreshUpdateModal();
+    syncUpdateSettingsUI();
+  }
+
+  function showUpdateDialog() {
+    const modal = openModal(`
+      <div class="modal-head"><b>软件更新</b><button class="icon-btn" data-close>${icon('close')}</button></div>
+      <div class="modal-body upd-modal" id="updBody"></div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" id="updRelease">查看发布页</button>
+        <button class="btn" id="updLater">稍后</button>
+        <button class="btn btn-primary" id="updAction" style="width:auto;padding:0 22px">立即更新</button>
+      </div>`);
+    updateModalEl = modal;
+    modalCleanup = () => { updateModalEl = null; };
+    $('#updLater', modal).onclick = () => closeModal();
+    $('#updRelease', modal).onclick = () => {
+      const latest = S.update && S.update.latest;
+      lyra.invoke('update:openRelease', (latest && latest.pageUrl) || RELEASE_PAGE).catch(() => {});
+    };
+    $('#updAction', modal).onclick = async () => {
+      const cur = S.update || {};
+      if (cur.status === 'idle' || (cur.status === 'error' && !cur.latest)) {
+        checkForUpdates(true);
+      } else if (cur.status === 'available' || (cur.status === 'error' && cur.latest)) {
+        lyra.invoke('update:download').catch(() => {});
+      } else if (cur.status === 'downloaded') {
+        const res = await lyra.invoke('update:install').catch((e) => ({ ok: false, error: e.message }));
+        if (res && res.ok) toast('正在启动安装程序…', 'ok', 1800);
+        else toast((res && res.error) || '无法启动安装程序', 'err');
+      }
+    };
+    refreshUpdateModal();
+  }
+
+  async function checkForUpdates(manual) {
+    if (manual) toast('正在检查更新…', 'info', 1500);
+    let st;
+    try {
+      st = await lyra.invoke('update:check', !!manual);
+    } catch (e) {
+      st = { status: 'error', error: '检查更新失败：' + cleanError(e), currentVersion: (S.update && S.update.currentVersion) || '' };
+    }
+    if (st) onUpdateState(st);
+    if (manual && st) {
+      if (st.status === 'up-to-date') toast(`已是最新版本 v${st.currentVersion}`, 'ok', 2200);
+      else if (st.status === 'error') toast(st.error || '检查更新失败', 'err', 3200);
+    }
+    if (st && ['available', 'downloading', 'downloaded'].includes(st.status)) showUpdateDialog();
+    return st;
+  }
+
   /* ============================ 滑块 ============================ */
 
   function bindSlider(el, { onInput, onCommit, onDrag } = {}) {
@@ -986,7 +1160,12 @@
     $('#brand').onclick = () => navigate('home');
     $('#navPrimary').onclick = (e) => { const it = e.target.closest('.nav-item'); if (it) navigate(it.dataset.route); };
     $('#navMine').onclick = (e) => { const it = e.target.closest('.nav-item'); if (it) navigate(it.dataset.route); };
-    $('.side-foot').onclick = (e) => { const it = e.target.closest('.nav-item'); if (it) navigate(it.dataset.route); };
+    $('.side-foot').onclick = (e) => {
+      const it = e.target.closest('.nav-item');
+      if (!it) return;
+      if (it.id === 'sideUpdate') { showUpdateDialog(); return; }
+      navigate(it.dataset.route);
+    };
     $('#sidePlaylists').addEventListener('click', (e) => {
       const item = e.target.closest('.side-pl');
       if (item) navigate('playlist', { id: Number(item.dataset.id) });

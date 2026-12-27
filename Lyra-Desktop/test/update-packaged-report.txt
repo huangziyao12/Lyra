@@ -1,0 +1,15 @@
+打包版更新逻辑测试 2026/12/27 15:44:57
+共 12 项，通过 12 项，失败 0 项
+
+PASS  打包版版本号  [version=2.6.7 isDev=false]
+PASS  真实 GitHub 检查返回已是最新  [status=up-to-date err=-]
+PASS  启动后自动检查发现新版本  [status=available]
+PASS  侧栏出现更新入口  [发现新版本 v9.9.9]
+PASS  弹窗按钮为「立即更新」  [立即更新]
+PASS  镜像分段下载完成  [status=downloaded mirror=多源并发 · 测试镜像 err=]
+PASS  安装包 SHA256 与 digest 一致  [size=4194304]
+PASS  弹窗变为「立即安装并重启」  [立即安装并重启]
+PASS  安装 dry-run 通过  [downloaded]
+PASS  设置页显示更新已就绪  [新版本 v9.9.9 已下载并通过校验，等待安装]
+PASS  测试源无异常报错
+PASS  测试镜像收到 Range 请求  [-,bytes=0-262143,bytes=0-262143,bytes=0-2097151,bytes=2097152-4194303]
