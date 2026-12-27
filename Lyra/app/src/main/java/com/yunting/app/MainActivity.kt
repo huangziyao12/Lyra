@@ -1235,7 +1235,7 @@ class MainActivity : Activity(), PlayerController.Listener {
         }
         updateRow.addView(UI.column(this).apply {
             addView(UI.text(this@MainActivity, "检查更新", 14.5f, C.TEXT))
-            addView(UI.text(this@MainActivity, "从 GitHub Releases 获取最新安装包（自动镜像加速）", 10.5f, C.MUTED).apply {
+            addView(UI.text(this@MainActivity, "自动检查 GitHub Releases / 蓝奏云最新安装包", 10.5f, C.MUTED).apply {
                 setPadding(0, UI.dp(3), 0, 0)
             })
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -1243,6 +1243,58 @@ class MainActivity : Activity(), PlayerController.Listener {
         updateRow.addView(UI.text(this, "v$versionName", 12.5f, C.MUTED))
         updateRow.addView(UI.icon(this, Icon.ARROW, C.FAINT, 16))
         card.addView(updateRow)
+        card.addView(UI.divider(this, 16))
+
+        fun updateSourceLabel(mode: String): String = when (mode) {
+            "github" -> "GitHub Releases"
+            "lanzou" -> "蓝奏云"
+            else -> "自动（GitHub + 蓝奏云兜底）"
+        }
+        val sourceValue = UI.text(this, updateSourceLabel(Store.updateSource), 12.5f, C.MUTED)
+        val sourceRow = UI.row(this).apply {
+            setPadding(UI.dp(16), UI.dp(12), UI.dp(14), UI.dp(12))
+            background = UI.rippleBg(Color.TRANSPARENT, 12, 0x10111111)
+            isClickable = true
+            setOnClickListener {
+                val modes = listOf("auto", "github", "lanzou")
+                GlassMenuSheet.show(
+                    this@MainActivity,
+                    "更新下载源",
+                    listOf(
+                        GlassMenuEntry(
+                            "自动（推荐）",
+                            "GitHub 镜像加速优先，失败自动改用蓝奏云",
+                            Store.updateSource == "auto",
+                        ),
+                        GlassMenuEntry(
+                            "GitHub Releases",
+                            "只从 GitHub Release 附件下载（镜像加速）",
+                            Store.updateSource == "github",
+                        ),
+                        GlassMenuEntry(
+                            "蓝奏云",
+                            "自动模拟电脑访问蓝奏云分享目录下载",
+                            Store.updateSource == "lanzou",
+                        ),
+                    ),
+                ) { which ->
+                    Store.updateSource = modes.getOrElse(which) { "auto" }
+                    sourceValue.text = updateSourceLabel(Store.updateSource)
+                    Haptics.tap()
+                    UI.toast(this@MainActivity, "更新下载源：${sourceValue.text}")
+                }
+            }
+        }
+        sourceRow.addView(UI.column(this).apply {
+            addView(UI.text(this@MainActivity, "更新下载源", 14.5f, C.TEXT))
+            addView(UI.text(this@MainActivity, "选择检查更新与下载安装包使用的渠道", 10.5f, C.MUTED).apply {
+                setPadding(0, UI.dp(3), 0, 0)
+            })
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        sourceRow.addView(sourceValue)
+        sourceRow.addView(UI.icon(this, Icon.ARROW, C.FAINT, 16))
+        card.addView(sourceRow)
         card.addView(UI.divider(this, 16))
 
         val installValue = UI.text(

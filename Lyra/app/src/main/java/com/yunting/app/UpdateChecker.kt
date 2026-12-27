@@ -90,6 +90,10 @@ object UpdateChecker {
         val size: Long,
         val sha256: String,
         val altUrls: List<String> = emptyList(),
+        /** 该更新信息是否来自蓝奏云（蓝奏云只有文件列表，没有 SHA256/大小） */
+        val lanzou: Boolean = false,
+        val lanzouBase: String = "",
+        val lanzouId: String = "",
     )
 
     private data class Source(
@@ -130,9 +134,12 @@ object UpdateChecker {
         }
     }
 
-    /** 所有检查地址并发请求，先到先得，短暂收尾取最高版本。 */
+    /** 所有检查地址并发请求，先到先得，短暂收尾取最高版本；蓝奏云作为可选/兜底来源。 */
     private fun findUpdate(context: Context): UpdateInfo? {
         val current = currentVersion(context)
+        val mode = Store.updateSource
+        if (mode == "lanzou") return findLanzouUpdate(current)
+
         val urls = LinkedHashSet<String>()
         urls.add(API_LIST_URL)
         urls.add(API_URL)
@@ -143,7 +150,9 @@ object UpdateChecker {
             urls.add(prefix + MANIFEST_URL)
         }
         val queue = LinkedBlockingQueue<CheckOutcome>()
-        val latch = CountDownLatch(urls.size)
+        val latch = CountDownLatch(urls.size + 1)
+        val githubValid = AtomicInteger(0)
+        val lanzouDone = AtomicBoolean(false)
         for (u in urls) {
             pool.execute {
                 try {
@@ -153,6 +162,7 @@ object UpdateChecker {
                         u.endsWith("?per_page=30") -> parseReleases(text, current)
                         else -> parseSingleRelease(text, current)
                     }
+                    githubValid.incrementAndGet()
                     queue.offer(CheckOutcome(true, info))
                 } catch (_: Throwable) {
                     queue.offer(CheckOutcome(false, null))
@@ -161,33 +171,74 @@ object UpdateChecker {
                 }
             }
         }
+        if (mode == "auto") {
+            // 蓝奏云文件夹检查与 GitHub 并发：正常情况下 GitHub 更快，只有 GitHub 全军覆没时才等蓝奏云结果
+            pool.execute {
+                try {
+                    val info = findLanzouUpdate(current)
+                    queue.offer(CheckOutcome(true, info))
+                } catch (_: Throwable) {
+                    queue.offer(CheckOutcome(false, null))
+                } finally {
+                    lanzouDone.set(true)
+                    latch.countDown()
+                }
+            }
+        } else {
+            lanzouDone.set(true)
+            latch.countDown()
+        }
         val start = System.currentTimeMillis()
         var firstValidAt = 0L
         var best: UpdateInfo? = null
         var gotValid = 0
         while (true) {
             val now = System.currentTimeMillis()
-            val grace = if (best != null) 450L else 2500L
-            if (firstValidAt > 0L && (now - firstValidAt >= grace || latch.count == 0L)) break
+            if (best != null && firstValidAt > 0L && (now - firstValidAt >= 450L || latch.count == 0L)) break
+            // 没有发现新版本：等 GitHub 明确回复（>=2 个有效）并且蓝奏云也已回复（最多再等 3 秒）
+            if (best == null && githubValid.get() >= 2 && lanzouDone.get()) break
+            if (best == null && githubValid.get() >= 2 && firstValidAt > 0L && now - firstValidAt >= 3_000L) break
             if (now - start >= 16_000L) break
-            val waitMs = if (firstValidAt > 0L) {
-                (grace - (now - firstValidAt)).coerceIn(1L, 300L)
-            } else {
-                500L
+            val waitMs = when {
+                firstValidAt > 0L -> 300L
+                else -> 500L
             }
             val r = queue.poll(waitMs, TimeUnit.MILLISECONDS)
             if (r != null && r.valid) {
                 gotValid++
                 if (firstValidAt == 0L) firstValidAt = System.currentTimeMillis()
                 val info = r.info
-                if (info != null && (best == null || compareVersion(info.version, best.version) > 0)) {
-                    best = info
+                if (info != null) {
+                    if (best == null || compareVersion(info.version, best.version) > 0 ||
+                        (compareVersion(info.version, best.version) == 0 && best.lanzou && !info.lanzou)
+                    ) {
+                        best = info
+                    }
                 }
-                // 清单/接口已经给出结果，若已经收到足够多的有效响应可直接结束
-                if (gotValid >= 2 && best != null) break
+                // GitHub 已给出带新版本的答案后，最多再收 0.45 秒便结束；若拿到的是蓝奏云答案，也等 GitHub 短暂收尾
+                if (gotValid >= 2 && best != null && githubValid.get() >= 1 && now - firstValidAt >= 400L) break
             }
         }
         return best
+    }
+
+    /** 只查蓝奏云分享文件夹（模拟电脑端访问），返回其中的最高版本 APK。 */
+    private fun findLanzouUpdate(current: String): UpdateInfo? {
+        val entry = LanzouUpdater.findEntry(current, null, ::apkVersion) ?: return null
+        return UpdateInfo(
+            version = entry.version,
+            tag = "v${entry.version}",
+            name = "Lyra ${entry.version}",
+            notes = "通过蓝奏云分享目录获取的最新安装包",
+            pageUrl = entry.sharePage,
+            assetName = entry.name,
+            assetUrl = "",
+            size = 0L,
+            sha256 = "",
+            lanzou = true,
+            lanzouBase = entry.base,
+            lanzouId = entry.id,
+        )
     }
 
     /** api.github.com/releases 列表 JSON。 */
@@ -339,6 +390,27 @@ object UpdateChecker {
         for (file in targets) {
             if (isValidUpdate(context, file, info)) return file
         }
+        val mode = Store.updateSource
+
+        // 仅蓝奏云，或更新信息本身来自蓝奏云（GitHub 不可用时）：直接走蓝奏云单连接下载
+        if (mode == "lanzou" || info.lanzou) {
+            var lanzouError: Exception? = null
+            for (target in targets) {
+                try {
+                    target.parentFile?.mkdirs()
+                    downloadViaLanzou(context, info, target, onProgress)
+                    if (!isValidUpdate(context, target, info)) error("安装包校验失败（包名或版本号不匹配）")
+                    return target
+                } catch (e: Exception) {
+                    lanzouError = e
+                    runCatching { File(target.parentFile, target.name + ".part").delete() }
+                    runCatching { if (target.exists()) target.delete() }
+                }
+            }
+            throw (lanzouError ?: IllegalStateException("蓝奏云下载失败"))
+        }
+
+        // GitHub Releases + 镜像加速（6 连接并发分段，按速度加权选源）
         val sources = pickSources(buildSources(info))
         var lastError: Exception? = null
         for (target in targets) {
@@ -353,7 +425,40 @@ object UpdateChecker {
                 runCatching { if (target.exists()) target.delete() }
             }
         }
+        // 自动模式：GitHub 所有源都失败时，静默改用蓝奏云重新下载
+        if (mode == "auto") {
+            for (target in targets) {
+                try {
+                    target.parentFile?.mkdirs()
+                    onProgress("GitHub 下载失败，改用蓝奏云…")
+                    downloadViaLanzou(context, info, target, onProgress)
+                    if (!isValidUpdate(context, target, info)) error("安装包校验失败（包名或版本号不匹配）")
+                    return target
+                } catch (e: Exception) {
+                    runCatching { File(target.parentFile, target.name + ".part").delete() }
+                    runCatching { if (target.exists()) target.delete() }
+                }
+            }
+        }
         throw (lastError ?: IllegalStateException("无法保存安装包"))
+    }
+
+    /** 蓝奏云单连接下载（模拟 Windows 桌面 Chrome，自动处理分享目录、反爬 Cookie 与 302 跳转）。 */
+    private fun downloadViaLanzou(context: Context, info: UpdateInfo, target: File, onProgress: (String) -> Unit) {
+        val entry = if (info.lanzou && info.lanzouId.isNotBlank()) {
+            LanzouUpdater.FileEntry(info.version, info.assetName, info.lanzouId, info.lanzouBase, info.pageUrl)
+        } else {
+            LanzouUpdater.findEntry(currentVersion(context), info.version, ::apkVersion)
+                ?: error("蓝奏云未找到 v${info.version} 安装包")
+        }
+        val part = File(target.parentFile, target.name + ".part")
+        if (part.exists()) part.delete()
+        onProgress("正在连接蓝奏云…")
+        LanzouUpdater.download(entry, part, info.size) { pos, speed, total, note ->
+            val pct = if (total > 0) (pos * 100 / total).coerceAtMost(99L) else 0L
+            onProgress("${note}下载\n$pct%  ${fmtBytes(pos)} / ${fmtBytes(total)}  ${fmtBytes(speed)}/s")
+        }
+        verifyAndCommit(info, part, target)
     }
 
     private fun downloadToFile(info: UpdateInfo, target: File, sources: List<Source>, onProgress: (String) -> Unit) {

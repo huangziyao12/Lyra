@@ -44,6 +44,13 @@ object Store {
             prefs.edit().putBoolean("update_third_party", value).apply()
         }
 
+    /** 更新下载源：auto=自动（GitHub 优先、蓝奏云兜底），github=仅 GitHub，lanzou=仅蓝奏云 */
+    var updateSource: String
+        get() = prefs.getString("update_source", "auto").orEmpty().ifBlank { "auto" }
+        set(value) {
+            prefs.edit().putString("update_source", value).apply()
+        }
+
     var haptics: Boolean
         get() = prefs.getBoolean("haptics", true)
         set(value) {
