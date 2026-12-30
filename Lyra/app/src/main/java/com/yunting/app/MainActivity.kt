@@ -710,34 +710,61 @@ class MainActivity : Activity(), PlayerController.Listener {
         searchFilterRow?.visibility = View.GONE
         lastSearchResult = null
         host.removeAllViews()
+
+        fun addChips(words: List<String>) {
+            val scroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+            }
+            val row = UI.row(this)
+            for (word in words) {
+                val chip = UI.text(this, word, 12.5f, C.TEXT).apply {
+                    background = UI.rippleBg(Color.WHITE, 18, 0x10111111)
+                    setPadding(UI.dp(14), UI.dp(8), UI.dp(14), UI.dp(8))
+                    isClickable = true
+                    setOnClickListener {
+                        Haptics.tap()
+                        searchInput?.setText(word)
+                        searchInput?.setSelection(word.length)
+                        doSearch()
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply { rightMargin = UI.dp(8) }
+                }
+                row.addView(chip)
+            }
+            scroll.addView(row)
+            host.addView(scroll)
+        }
+
+        val history = Store.searchHistory()
+        if (history.isNotEmpty()) {
+            val header = UI.row(this).apply {
+                setPadding(0, UI.dp(4), 0, UI.dp(10))
+            }
+            header.addView(UI.text(this, "搜索历史", 15f, C.TEXT, true), LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+            ))
+            header.addView(UI.text(this, "清空", 12f, C.MUTED).apply {
+                setPadding(UI.dp(12), UI.dp(2), UI.dp(4), UI.dp(2))
+                isClickable = true
+                setOnClickListener {
+                    Haptics.tap()
+                    Store.clearSearchHistory()
+                    showSearchLanding()
+                }
+            })
+            host.addView(header)
+            addChips(history)
+            host.addView(UI.gap(this, 22))
+        }
+
         host.addView(UI.text(this, "热门搜索", 15f, C.TEXT, true).apply {
             setPadding(0, UI.dp(4), 0, UI.dp(10))
         })
         val hot = listOf("周杰伦", "晴天", "陈奕迅", "华语经典", "纯音乐", "林俊杰", "告五人")
-        val scroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-        }
-        val row = UI.row(this)
-        for (word in hot) {
-            val chip = UI.text(this, word, 12.5f, C.TEXT).apply {
-                background = UI.rippleBg(Color.WHITE, 18, 0x10111111)
-                setPadding(UI.dp(14), UI.dp(8), UI.dp(14), UI.dp(8))
-                isClickable = true
-                setOnClickListener {
-                    Haptics.tap()
-                    searchInput?.setText(word)
-                    searchInput?.setSelection(word.length)
-                    doSearch()
-                }
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { rightMargin = UI.dp(8) }
-            }
-            row.addView(chip)
-        }
-        scroll.addView(row)
-        host.addView(scroll)
+        addChips(hot)
         host.addView(UI.gap(this, 28))
         host.addView(UI.text(this, "搜索你喜欢的音乐", 20f, C.TEXT, true))
         host.addView(UI.gap(this, 8))
@@ -745,6 +772,10 @@ class MainActivity : Activity(), PlayerController.Listener {
             setLineSpacing(0f, 1.3f)
         })
     }
+
+    private fun appVersionName(): String = runCatching {
+        packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+    }.getOrDefault("")
 
     private fun glassResultCard(height: Int, onClick: () -> Unit): FrameLayout =
         FrameLayout(this).apply {
@@ -936,6 +967,7 @@ class MainActivity : Activity(), PlayerController.Listener {
             showSearchLanding()
             return
         }
+        Store.addSearchHistory(keyword)
         val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
         imm.hideSoftInputFromWindow(searchInput?.windowToken, 0)
         val seq = ++searchSeq
@@ -990,7 +1022,7 @@ class MainActivity : Activity(), PlayerController.Listener {
             body.addView(UI.gap(this, 8))
             body.addView(settingsCard())
             body.addView(UI.gap(this, 24))
-            body.addView(UI.text(this, "Lyra 2.6.6 · 第三方网易云客户端\n歌曲版权归网易云音乐及版权方所有", 10.5f, C.FAINT).apply {
+            body.addView(UI.text(this, "Lyra ${appVersionName()} · 第三方网易云客户端\n歌曲版权归网易云音乐及版权方所有", 10.5f, C.FAINT).apply {
                 gravity = Gravity.CENTER
                 setLineSpacing(0f, 1.4f)
             })
@@ -1059,7 +1091,7 @@ class MainActivity : Activity(), PlayerController.Listener {
         body.addView(UI.gap(this, 8))
         body.addView(settingsCard())
         body.addView(UI.gap(this, 24))
-        body.addView(UI.text(this, "Lyra 2.6.6 · 第三方网易云客户端\n歌曲版权归网易云音乐及版权方所有", 10.5f, C.FAINT).apply {
+        body.addView(UI.text(this, "Lyra ${appVersionName()} · 第三方网易云客户端\n歌曲版权归网易云音乐及版权方所有", 10.5f, C.FAINT).apply {
             gravity = Gravity.CENTER
             setLineSpacing(0f, 1.4f)
         })
@@ -1533,7 +1565,7 @@ class MainActivity : Activity(), PlayerController.Listener {
         about.addView(UI.text(this, "关于 Lyra", 14.5f, C.TEXT), LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
         ))
-        about.addView(UI.text(this, "2.6.6", 12f, C.FAINT))
+        about.addView(UI.text(this, appVersionName().ifBlank { "-" }, 12f, C.FAINT))
         card.addView(about)
         return card
     }

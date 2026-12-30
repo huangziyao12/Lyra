@@ -198,6 +198,8 @@ object UpdateChecker {
             // 没有发现新版本：等 GitHub 明确回复（>=2 个有效）并且蓝奏云也已回复（最多再等 3 秒）
             if (best == null && githubValid.get() >= 2 && lanzouDone.get()) break
             if (best == null && githubValid.get() >= 2 && firstValidAt > 0L && now - firstValidAt >= 3_000L) break
+            // 所有请求都已结束且队列已排空：没有可用结果就直接收尾，不再空等 16 秒
+            if (latch.count == 0L && queue.isEmpty()) break
             if (now - start >= 16_000L) break
             val waitMs = when {
                 firstValidAt > 0L -> 300L

@@ -624,6 +624,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                     "黑胶唱片主题",
                     if (Store.vinylTheme) "已开启，点击切回方封面" else "点击切换到旋转唱片",
                 ),
+                GlassMenuEntry("睡眠定时", PlayerController.sleepTimerLabel()),
             ),
         ) { which ->
             when (which) {
@@ -640,6 +641,27 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                     Store.vinylTheme = !Store.vinylTheme
                     updateThemeViews()
                 }
+                10 -> showSleepTimerMenu()
+            }
+        }
+    }
+
+    private fun showSleepTimerMenu() {
+        val label = PlayerController.sleepTimerLabel()
+        val entries = listOf(
+            GlassMenuEntry("关闭", if (label == "关闭") "当前未开启" else "当前：$label", selected = label == "关闭"),
+            GlassMenuEntry("15 分钟后暂停", selected = label == "剩余 15 分钟"),
+            GlassMenuEntry("30 分钟后暂停", selected = label == "剩余 30 分钟"),
+            GlassMenuEntry("60 分钟后暂停", selected = label == "剩余 60 分钟"),
+            GlassMenuEntry("播完当前歌曲后暂停", "当前歌曲结束时自动暂停，不再自动切歌", selected = label == "播完当前歌曲"),
+        )
+        GlassMenuSheet.show(this, "睡眠定时", entries) { which ->
+            when (which) {
+                0 -> PlayerController.setSleepTimer(null)
+                1 -> PlayerController.setSleepTimer(15)
+                2 -> PlayerController.setSleepTimer(30)
+                3 -> PlayerController.setSleepTimer(60)
+                4 -> PlayerController.setSleepTimer(null, atTrackEnd = true)
             }
         }
     }

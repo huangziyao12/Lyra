@@ -70,6 +70,26 @@ object Store {
             prefs.edit().putString("history_json", value).apply()
         }
 
+    /** 最近搜索关键词，最新的在最前，最多保留 12 条。 */
+    fun searchHistory(): List<String> =
+        prefs.getString("search_history", "").orEmpty()
+            .split('\n')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+
+    fun addSearchHistory(keyword: String) {
+        val k = keyword.replace('\n', ' ').trim()
+        if (k.isBlank()) return
+        val list = searchHistory().filter { !it.equals(k, ignoreCase = true) }.toMutableList()
+        list.add(0, k)
+        prefs.edit().putString("search_history", list.take(12).joinToString("\n")).apply()
+    }
+
+    fun clearSearchHistory() {
+        prefs.edit().remove("search_history").apply()
+    }
+
     private val likedKey = "liked_song_ids"
 
     fun likedIds(): Set<Long> =

@@ -30,6 +30,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
@@ -68,7 +69,7 @@ object PlayerController {
     private val lyricsExecutor = Executors.newSingleThreadExecutor()
     private val urlCache = HashMap<String, SongUrl>()
     private val listeners = CopyOnWriteArrayList<Listener>()
-    private val localSources = HashMap<Long, LocalSource>()
+    private val localSources = ConcurrentHashMap<Long, LocalSource>()
 
     private val queueList = ArrayList<Song>()
     val queue: List<Song>
@@ -111,6 +112,9 @@ object PlayerController {
     private var lastSessionUpdate = 0L
     private var lastPersist = 0L
     private var restoredAutoPlay = false
+    /** 睡眠定时：绝对到期时间（0 表示未设置）；sleepAtTrackEnd 为“播完当前歌曲暂停”。 */
+    private var sleepDeadlineMs = 0L
+    private var sleepAtTrackEnd = false
 
     var isPlaying: Boolean = false
         private set
@@ -463,6 +467,8 @@ object PlayerController {
         actualQuality = ""
         trial = false
         currentPlaylistId = 0L
+        sleepDeadlineMs = 0L
+        sleepAtTrackEnd = false
         localSources.clear()
         Store.clearSession()
         lastError = ""
@@ -520,6 +526,42 @@ object PlayerController {
         isPreparing = false
         notifyState()
         saveSession()
+    }
+
+    /** 睡眠定时：minutes > 0 为倒计时暂停；atTrackEnd 为播完当前歌曲暂停；传 null/false 关闭。 */
+    fun setSleepTimer(minutes: Int?, atTrackEnd: Boolean = false) {
+        if (atTrackEnd) {
+            sleepAtTrackEnd = true
+            sleepDeadlineMs = 0L
+            message("睡眠定时：当前歌曲播完后暂停")
+            notifyState()
+            return
+        }
+        val m = minutes ?: 0
+        if (m <= 0) {
+            sleepDeadlineMs = 0L
+            sleepAtTrackEnd = false
+            message("睡眠定时已关闭")
+            notifyState()
+            return
+        }
+        sleepAtTrackEnd = false
+        sleepDeadlineMs = System.currentTimeMillis() + m * 60_000L
+        message("睡眠定时：${m} 分钟后暂停播放")
+        notifyState()
+    }
+
+    fun sleepTimerEnabled(): Boolean = sleepAtTrackEnd || sleepDeadlineMs > 0L
+
+    fun sleepTimerLabel(): String {
+        if (sleepAtTrackEnd) return "播完当前歌曲"
+        if (sleepDeadlineMs > 0L) {
+            val left = sleepDeadlineMs - System.currentTimeMillis()
+            if (left <= 0L) return "即将暂停"
+            val mins = ((left + 59_999L) / 60_000L).coerceAtLeast(1L)
+            return "剩余 $mins 分钟"
+        }
+        return "关闭"
     }
 
     fun next() {
@@ -646,6 +688,8 @@ object PlayerController {
     /** 超清母带边下边播：完整缓存直接用本地，否则起本地流代理（ExoPlayer 可直接通过 HTTP Range 播放）。 */
     private fun prepareHifiStream(songId: Long, info: SongUrl): String? {
         val dir = File(context.cacheDir, "hifi").apply { mkdirs() }
+        val keepPrefix = "${songId}_${info.level}"
+        pruneHifiCache(dir, keepPrefix)
         val target = File(dir, "${songId}_${info.level}.flac")
         if (target.exists() && target.length() > 200_000L) {
             return Uri.fromFile(target).toString()
@@ -666,6 +710,21 @@ object PlayerController {
         // 先缓冲约 1.5MB，避免高解析流刚播不久就追平下载进度
         proxy.awaitReady(1_500_000L, 6_000L)
         return url
+    }
+
+    /** 母带完整缓存上限 768MB，超出时按最近使用时间淘汰旧文件，避免长期占用手机空间。 */
+    private fun pruneHifiCache(dir: File, keepPrefix: String) {
+        val maxBytes = 768L * 1024L * 1024L
+        val files = runCatching {
+            dir.listFiles()?.filter { it.isFile && !it.name.startsWith(keepPrefix) }
+        }.getOrNull() ?: return
+        var total = files.sumOf { it.length() }
+        if (total <= maxBytes) return
+        files.sortedBy { it.lastModified() }.forEach { f ->
+            if (total <= maxBytes) return@forEach
+            val len = f.length()
+            if (runCatching { f.delete() }.getOrDefault(false)) total -= len
+        }
     }
 
     private fun schedulePrefetch(quality: String) {
@@ -831,8 +890,9 @@ object PlayerController {
         actualQuality = qualityKey
         trial = trialFlag
         try {
+            val playNow = wantPlay
             p.setMediaItem(MediaItem.fromUri(uri), seek.coerceAtLeast(0L))
-            p.playWhenReady = autoPlay
+            p.playWhenReady = playNow
             p.prepare()
             armPrepareTimeout()
             if (trialFlag) message("当前为试听片段")
@@ -865,13 +925,13 @@ object PlayerController {
         if (!retriedCurrentLoad) {
             retriedCurrentLoad = true
             message("音源获取失败（$msg），正在重试")
-            load(seek = position, autoPlay = lastAutoPlay, qualityOverride = requested, preferLocal = false, isRetry = true)
+            load(seek = position, autoPlay = wantPlay, qualityOverride = requested, preferLocal = false, isRetry = true)
             return
         }
         val fallback = fallbackQuality(requested)
         if (fallback != null) {
             message("${qualityOf(requested).label}暂不可用，自动切换为${qualityOf(fallback).label}")
-            load(seek = position, autoPlay = lastAutoPlay, qualityOverride = fallback, preferLocal = false)
+            load(seek = position, autoPlay = wantPlay, qualityOverride = fallback, preferLocal = false)
             return
         }
         fail(msg)
@@ -889,21 +949,21 @@ object PlayerController {
         if (requested == "jymaster" && Store.hifiDirect && hifiProxyFallbackFor != songId) {
             hifiProxyFallbackFor = songId
             message("超清母带直链失败，自动切换兼容代理")
-            load(seek = pos, autoPlay = lastAutoPlay, qualityOverride = requested, preferLocal = false)
+            load(seek = pos, autoPlay = wantPlay, qualityOverride = requested, preferLocal = false)
             return
         }
         // 2) 同音质刷新一次音源地址（地址过期、网络抖动、偶发解码失败）
         if (!retriedCurrentLoad) {
             retriedCurrentLoad = true
             message("${reason}，正在重试")
-            load(seek = pos, autoPlay = lastAutoPlay, qualityOverride = requested, preferLocal = false, isRetry = true)
+            load(seek = pos, autoPlay = wantPlay, qualityOverride = requested, preferLocal = false, isRetry = true)
             return
         }
         // 3) 逐级降音质
         val fallback = fallbackQuality(requested)
         if (fallback != null) {
             message("${qualityOf(requested).label}播放失败，已切换为${qualityOf(fallback).label}")
-            load(seek = pos, autoPlay = lastAutoPlay, qualityOverride = fallback, preferLocal = false)
+            load(seek = pos, autoPlay = wantPlay, qualityOverride = fallback, preferLocal = false)
             return
         }
         fail("${qualityOf(requested).label}无法播放：$reason")
@@ -1132,6 +1192,17 @@ object PlayerController {
             onEngineFailed(if (played < 1500L) "音源异常中断" else "缓冲中断")
             return
         }
+        if (sleepAtTrackEnd) {
+            sleepAtTrackEnd = false
+            wantPlay = false
+            position = maxOf(duration, played)
+            runCatching { p.playWhenReady = false }
+            notifyState()
+            notifyProgress()
+            saveSession()
+            message("睡眠定时：当前歌曲已播完，已暂停")
+            return
+        }
         notifyState()
         notifyProgress()
         when {
@@ -1168,6 +1239,19 @@ object PlayerController {
         override fun run() {
             val p = exo
             if (p != null) {
+                if (sleepDeadlineMs > 0L && System.currentTimeMillis() >= sleepDeadlineMs) {
+                    sleepDeadlineMs = 0L
+                    sleepAtTrackEnd = false
+                    val active = isPlaying || isPreparing || phase == Phase.LOADING || wantPlay || p.playWhenReady
+                    if (active) {
+                        pause()
+                        message("睡眠定时已到，已暂停播放")
+                    } else {
+                        notifyState()
+                    }
+                    main.postDelayed(this, TICK_MS)
+                    return
+                }
                 runCatching {
                     if (phase == Phase.READY) {
                         position = p.currentPosition.coerceAtLeast(0L)
