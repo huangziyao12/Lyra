@@ -41,10 +41,7 @@ class LegacyTabBar(context: Context) : FrameLayout(context) {
         set(_: View?) {}
 
     init {
-        background = GradientDrawable().apply {
-            setColor(0xF2FFFFFF.toInt())
-            cornerRadius = UI.dp(26).toFloat()
-        }
+        applyBackground()
         elevation = UI.dp(4).toFloat()
         setPadding(UI.dp(6), UI.dp(5), UI.dp(6), UI.dp(5))
         val row = LinearLayout(context).apply {
@@ -104,10 +101,14 @@ class LegacyTabBar(context: Context) : FrameLayout(context) {
         }
     }
 
-    fun forceLightAppearance() {
+    private fun applyBackground() {
         background = GradientDrawable().apply {
-            setColor(0xF2FFFFFF.toInt())
+            setColor(if (Theme.dark) 0xF217171C.toInt() else 0xF2FFFFFF.toInt())
             cornerRadius = UI.dp(26).toFloat()
         }
+    }
+
+    fun forceLightAppearance() {
+        applyBackground()
     }
 }

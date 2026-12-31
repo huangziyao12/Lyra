@@ -449,7 +449,7 @@ class MainActivity : Activity(), PlayerController.Listener {
                     showTab(index)
                 }
             }
-            forceLightAppearance()
+            if (Theme.dark) forceDarkAppearance() else forceLightAppearance()
         }
         return bar
     }

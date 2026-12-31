@@ -8,4 +8,8 @@ class LightTabBar(context: Context) : LiquidGlassTabBar(context) {
     fun forceLightAppearance() {
         onAppearanceChanged(true)
     }
+
+    fun forceDarkAppearance() {
+        onAppearanceChanged(false)
+    }
 }
