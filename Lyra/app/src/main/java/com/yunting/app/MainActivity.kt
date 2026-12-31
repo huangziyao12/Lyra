@@ -178,9 +178,9 @@ class MainActivity : Activity(), PlayerController.Listener {
 
     private fun buildRoot() {
         val land = UI.isLandscape(this)
-        val root = FrameLayout(this).apply { background = UI.ambientBackdrop(this) }
+        val root = FrameLayout(this).apply { background = C.ambientBackdrop(this@MainActivity) }
         content = FrameLayout(this).apply {
-            background = UI.ambientBackdrop(this)
+            background = C.ambientBackdrop(this@MainActivity)
             if (land) setPadding(UI.dp(88), 0, 0, 0)
         }
         root.addView(content, FrameLayout.LayoutParams(
