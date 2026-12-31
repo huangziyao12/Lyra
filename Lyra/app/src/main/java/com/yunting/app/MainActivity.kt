@@ -210,8 +210,8 @@ class MainActivity : Activity(), PlayerController.Listener {
             saturation = 145f
             enableSensorHighlight = true
             enableAdaptiveTint = false
-            overLight = true
-            setGlassTint(Color.WHITE, 0.18f)
+            overLight = !Theme.dark
+            setGlassTint(C.GLASS_TINT, 0.18f)
         }
         val inner = UI.row(this).apply {
             setPadding(UI.dp(8), UI.dp(7), UI.dp(6), UI.dp(7))
@@ -310,8 +310,8 @@ class MainActivity : Activity(), PlayerController.Listener {
             saturation = 150f
             enableSensorHighlight = true
             enableAdaptiveTint = false
-            overLight = true
-            setGlassTint(Color.WHITE, 0.34f)
+            overLight = !Theme.dark
+            setGlassTint(C.GLASS_TINT, 0.34f)
             selectedTintColor = C.RED
             setTabs(
                 listOf(
@@ -396,7 +396,7 @@ class MainActivity : Activity(), PlayerController.Listener {
 
         body.addView(UI.gap(this, 16))
         val searchPill = UI.row(this).apply {
-            background = UI.rippleBg(Color.WHITE, 24, 0x10111111)
+            background = UI.rippleBg(C.SURFACE, 24, 0x10111111)
             setPadding(UI.dp(14), 0, UI.dp(16), 0)
             isClickable = true
             setOnClickListener { showTab(1, focusSearch = true) }
@@ -437,7 +437,7 @@ class MainActivity : Activity(), PlayerController.Listener {
 
         body.addView(UI.gap(this, 10))
         val recognizeCard = UI.row(this).apply {
-            background = UI.rippleBg(Color.WHITE, 18, 0x10111111)
+            background = UI.rippleBg(C.SURFACE, 18, 0x10111111)
             elevation = UI.dp(1).toFloat()
             setPadding(UI.dp(16), UI.dp(11), UI.dp(14), UI.dp(11))
             isClickable = true
@@ -488,7 +488,7 @@ class MainActivity : Activity(), PlayerController.Listener {
         scroll.addView(body)
         val refresh = SwipeRefreshLayout(this).apply {
             setColorSchemeColors(C.RED)
-            setProgressBackgroundColorSchemeColor(Color.WHITE)
+            setProgressBackgroundColorSchemeColor(C.SURFACE)
             setOnRefreshListener {
                 loadHome(force = true)
             }
@@ -647,7 +647,7 @@ class MainActivity : Activity(), PlayerController.Listener {
 
         val barRow = UI.row(this)
         val bar = UI.row(this).apply {
-            background = UI.strokeRound(Color.WHITE, 24, 1, C.LINE)
+            background = UI.strokeRound(C.SURFACE, 24, 1, C.LINE)
             setPadding(UI.dp(14), 0, UI.dp(6), 0)
             layoutParams = LinearLayout.LayoutParams(0, UI.dp(46), 1f)
             elevation = UI.dp(1).toFloat()
@@ -718,7 +718,7 @@ class MainActivity : Activity(), PlayerController.Listener {
             val row = UI.row(this)
             for (word in words) {
                 val chip = UI.text(this, word, 12.5f, C.TEXT).apply {
-                    background = UI.rippleBg(Color.WHITE, 18, 0x10111111)
+                    background = UI.rippleBg(C.SURFACE, 18, 0x10111111)
                     setPadding(UI.dp(14), UI.dp(8), UI.dp(14), UI.dp(8))
                     isClickable = true
                     setOnClickListener {
@@ -779,7 +779,7 @@ class MainActivity : Activity(), PlayerController.Listener {
 
     private fun glassResultCard(height: Int, onClick: () -> Unit): FrameLayout =
         FrameLayout(this).apply {
-            background = UI.rippleBg(Color.WHITE, 16, 0x10111111)
+            background = UI.rippleBg(C.SURFACE, 16, 0x10111111)
             elevation = UI.dp(1).toFloat()
             isClickable = true
             setOnClickListener {
@@ -863,7 +863,7 @@ class MainActivity : Activity(), PlayerController.Listener {
         for (label in searchFilters) {
             val chip = UI.text(this, label, 12.5f, C.MUTED, true).apply {
                 gravity = Gravity.CENTER
-                background = UI.rippleBg(Color.WHITE, 18, 0x10111111)
+                background = UI.rippleBg(C.SURFACE, 18, 0x10111111)
                 setPadding(UI.dp(16), 0, UI.dp(16), 0)
                 isClickable = true
                 layoutParams = LinearLayout.LayoutParams(
@@ -888,7 +888,7 @@ class MainActivity : Activity(), PlayerController.Listener {
             val selected = label == searchFilter
             chip.setTextColor(if (selected) Color.WHITE else C.MUTED)
             chip.background = UI.rippleBg(
-                if (selected) C.RED else Color.WHITE,
+                if (selected) C.RED else C.SURFACE,
                 18,
                 0x10111111,
             )
@@ -1030,7 +1030,7 @@ class MainActivity : Activity(), PlayerController.Listener {
         }
         val profile = Store.profile()
         val profileCard = UI.row(this).apply {
-            background = UI.round(Color.WHITE, 18)
+            background = UI.round(C.SURFACE, 18)
             setPadding(UI.dp(14), UI.dp(14), UI.dp(10), UI.dp(14))
             elevation = UI.dp(1).toFloat()
         }
@@ -1169,14 +1169,14 @@ class MainActivity : Activity(), PlayerController.Listener {
                     intArrayOf(android.R.attr.state_checked),
                     intArrayOf(),
                 ),
-                intArrayOf(C.GREEN, 0x33000000),
+                intArrayOf(C.GREEN, C.SWITCH_OFF),
             )
             setOnCheckedChangeListener { _, checked -> onChange(checked) }
         }
 
     private fun settingsCard(): View {
         val card = UI.column(this).apply {
-            background = UI.round(Color.WHITE, 16)
+            background = UI.round(C.SURFACE, 16)
             elevation = UI.dp(1).toFloat()
         }
         val qualityRow = UI.row(this).apply {
@@ -1186,7 +1186,7 @@ class MainActivity : Activity(), PlayerController.Listener {
             setOnClickListener {
                 UI.showQualityDialog(this@MainActivity, "默认音质", Store.quality) { q ->
                     Haptics.tap()
-                    Store.quality = q.key
+                    PlayerController.setQuality(q.key)
                     UI.toast(this@MainActivity, "默认音质已设为${q.label}")
                     mineView = null
                     if (tab == TAB_MINE) showTab(TAB_MINE)
@@ -1559,6 +1559,30 @@ class MainActivity : Activity(), PlayerController.Listener {
         dirRow.addView(UI.text(this, "系统下载", 12f, C.FAINT))
         card.addView(dirRow)
         card.addView(UI.divider(this, 16))
+        val darkSwitch = settingsSwitch(Store.darkMode) { checked ->
+            if (Store.darkMode != checked) {
+                Store.darkMode = checked
+                Theme.dark = checked
+                Haptics.tap()
+                recreate()
+            }
+        }
+        val darkRow = UI.row(this).apply {
+            setPadding(UI.dp(16), UI.dp(12), UI.dp(14), UI.dp(12))
+            background = UI.rippleBg(Color.TRANSPARENT, 12, 0x10111111)
+            isClickable = true
+            setOnClickListener { darkSwitch.toggle() }
+        }
+        darkRow.addView(UI.column(this).apply {
+            addView(UI.text(this@MainActivity, "深色模式", 14.5f, C.TEXT))
+            addView(UI.text(this@MainActivity, "夜间使用更护眼，降低屏幕亮度刺激", 10.5f, C.MUTED).apply {
+                setPadding(0, UI.dp(3), 0, 0)
+            })
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        darkRow.addView(darkSwitch)
+        card.addView(darkRow)
+        card.addView(UI.divider(this, 16))
         val about = UI.row(this).apply {
             setPadding(UI.dp(16), UI.dp(14), UI.dp(14), UI.dp(14))
         }
@@ -1583,7 +1607,7 @@ class MainActivity : Activity(), PlayerController.Listener {
             setPadding(UI.dp(20), UI.dp(8), UI.dp(20), UI.dp(8))
             isSingleLine = true
         }
-        val dialog = AlertDialog.Builder(this)
+        val dialog = UI.dialogBuilder(this)
             .setTitle("新建歌单")
             .setView(input)
             .setNegativeButton("取消", null)
@@ -1749,7 +1773,7 @@ class MainActivity : Activity(), PlayerController.Listener {
     private fun smallAction(label: String, onClick: () -> Unit): TextView =
         UI.text(this, label, 11f, C.TEXT, true).apply {
             gravity = Gravity.CENTER
-            background = UI.rippleBg(Color.WHITE, 14, 0x10111111)
+            background = UI.rippleBg(C.SURFACE, 14, 0x10111111)
             setPadding(UI.dp(10), 0, UI.dp(10), 0)
             isClickable = true
             setOnClickListener {
@@ -1970,7 +1994,7 @@ class MainActivity : Activity(), PlayerController.Listener {
         val selected = downloadSelected.contains(record.id)
         val row = UI.row(this).apply {
             background = UI.rippleBg(
-                if (selected) C.RED_SOFT else Color.WHITE,
+                if (selected) C.RED_SOFT else C.SURFACE,
                 16,
                 0x10111111,
             )

@@ -44,8 +44,8 @@ class GlassSwitch(context: Context) : FrameLayout(context) {
             saturation = 170f
             enableSensorHighlight = true
             enableAdaptiveTint = false
-            overLight = true
-            setGlassTint(Color.WHITE, 0.28f)
+            overLight = !Theme.dark
+            setGlassTint(C.GLASS_TINT, 0.28f)
             // 玻璃层只负责绘制，不能吞掉开关的触摸事件
             isClickable = false
             isEnabled = false

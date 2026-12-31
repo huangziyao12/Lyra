@@ -144,7 +144,7 @@ class LoginActivity : Activity() {
         // 扫码
         qrForm = UI.column(this).apply { gravity = Gravity.CENTER_HORIZONTAL }
         val qrBox = FrameLayout(this).apply {
-            background = UI.round(Color.WHITE, 20)
+            background = UI.round(C.SURFACE, 20)
             setPadding(UI.dp(12), UI.dp(12), UI.dp(12), UI.dp(12))
             elevation = UI.dp(2).toFloat()
             layoutParams = LinearLayout.LayoutParams(UI.dp(252), UI.dp(252))
@@ -188,7 +188,7 @@ class LoginActivity : Activity() {
         phoneForm.addView(accountLabel)
         phoneForm.addView(UI.gap(this, 7))
         val phoneRow = UI.row(this).apply {
-            background = UI.strokeRound(Color.WHITE, 14, 1, C.LINE)
+            background = UI.strokeRound(C.SURFACE, 14, 1, C.LINE)
             setPadding(UI.dp(14), 0, UI.dp(14), 0)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, UI.dp(50))
         }
@@ -215,7 +215,7 @@ class LoginActivity : Activity() {
         }
         captchaModeButton = UI.text(this, "验证码登录", 12f, C.TEXT, true).apply {
             gravity = Gravity.CENTER
-            background = UI.round(Color.WHITE, 14)
+            background = UI.round(C.SURFACE, 14)
             isClickable = true
             setOnClickListener {
                 Haptics.tap()
@@ -241,7 +241,7 @@ class LoginActivity : Activity() {
         phoneForm.addView(codeLabel)
         phoneForm.addView(UI.gap(this, 7))
         codeRow = UI.row(this).apply {
-            background = UI.strokeRound(Color.WHITE, 14, 1, C.LINE)
+            background = UI.strokeRound(C.SURFACE, 14, 1, C.LINE)
             setPadding(UI.dp(14), 0, UI.dp(6), 0)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, UI.dp(50))
         }
@@ -284,7 +284,7 @@ class LoginActivity : Activity() {
         phoneForm.addView(pwdLabel)
         phoneForm.addView(UI.gap(this, 7))
         pwdRow = UI.row(this).apply {
-            background = UI.strokeRound(Color.WHITE, 14, 1, C.LINE)
+            background = UI.strokeRound(C.SURFACE, 14, 1, C.LINE)
             setPadding(UI.dp(14), 0, UI.dp(8), 0)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, UI.dp(50))
         }
@@ -398,10 +398,10 @@ class LoginActivity : Activity() {
         pwdRow.visibility = if (useCode) View.GONE else View.VISIBLE
         emailToggle.text = if (email) "使用手机号登录" else "使用邮箱登录"
         captchaModeButton.background =
-            if (!email && captchaMode) UI.round(Color.WHITE, 14) else null
+            if (!email && captchaMode) UI.round(C.SURFACE, 14) else null
         captchaModeButton.setTextColor(if (!email && captchaMode) C.TEXT else C.MUTED)
         passwordModeButton.background =
-            if (!email && !captchaMode) UI.round(Color.WHITE, 14) else null
+            if (!email && !captchaMode) UI.round(C.SURFACE, 14) else null
         passwordModeButton.setTextColor(if (!email && !captchaMode) C.TEXT else C.MUTED)
         loginButton.text = when {
             email -> "邮箱登录"
@@ -466,7 +466,7 @@ class LoginActivity : Activity() {
     private fun showTab(qr: Boolean) {
         qrMode = qr
         if (qr) {
-            qrTab.background = UI.round(Color.WHITE, 18)
+            qrTab.background = UI.round(C.SURFACE, 18)
             qrTab.setTextColor(C.TEXT)
             phoneTab.background = null
             phoneTab.setTextColor(C.MUTED)
@@ -475,7 +475,7 @@ class LoginActivity : Activity() {
             hideKeyboard()
             if (qrKey.isNotBlank()) startPolling()
         } else {
-            phoneTab.background = UI.round(Color.WHITE, 18)
+            phoneTab.background = UI.round(C.SURFACE, 18)
             phoneTab.setTextColor(C.TEXT)
             qrTab.background = null
             qrTab.setTextColor(C.MUTED)

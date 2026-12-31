@@ -55,8 +55,8 @@ object GlassMenuSheet {
             saturation = 155f
             enableSensorHighlight = true
             enableAdaptiveTint = false
-            overLight = true
-            setGlassTint(Color.WHITE, 0.24f)
+            overLight = !Theme.dark
+            setGlassTint(C.GLASS_TINT, 0.24f)
             isClickable = true
         }
         val content = UI.column(activity).apply {

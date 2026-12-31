@@ -656,19 +656,26 @@ object PlayerController {
     /** 设置变更后按当前进度重新加载当前歌曲。 */
     fun reloadKernel() {
         if (current == null) return
-        val shouldPlay = wantPlay || isPlaying || isPreparing
-        load(seek = position, autoPlay = shouldPlay)
+        val livePos = runCatching { exo?.currentPosition ?: 0L }.getOrDefault(0L)
+        val shouldPlay = wantPlay
+        load(seek = maxOf(position, livePos), autoPlay = shouldPlay)
     }
 
     fun setQuality(key: String) {
-        if (Store.quality == key) return
-        Store.quality = key
+        val normalized = if (key == "vivid") "exhigh" else key
+        val same = Store.quality == normalized
+        if (same && (actualQuality == normalized || phase == Phase.LOADING)) return
+        Store.quality = normalized
+        // 允许超清母带重新尝试直链/代理，避免上一次降档结果锁死新音质
+        resetHifiFallback()
         if (current != null) {
-            val pos = position
-            val shouldPlay = wantPlay || isPlaying || isPreparing
+            val livePos = runCatching { exo?.currentPosition ?: 0L }.getOrDefault(0L)
+            val pos = maxOf(position, livePos).coerceAtLeast(0L)
+            // 保留用户的播放/暂停意图：暂停状态下切音质，加载完仍保持暂停
+            val shouldPlay = wantPlay
             // 切换音质时强制去网络加载对应音质的音源，不要用本地下载的文件
-            load(seek = pos, autoPlay = shouldPlay, preferLocal = false)
-            message("正在切换为${qualityOf(key).label}…")
+            load(seek = pos, autoPlay = shouldPlay, qualityOverride = normalized, preferLocal = false)
+            message("正在切换为${qualityOf(normalized).label}…")
         }
     }
 

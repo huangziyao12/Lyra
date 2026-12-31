@@ -47,7 +47,7 @@ class RecognizeActivity : Activity() {
         val root = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xFFFCFCFD.toInt(), 0xFFF0F0F5.toInt()),
+                C.pageGradient(),
             )
         }
         val scroll = ScrollView(this).apply { isFillViewport = true }
@@ -325,7 +325,7 @@ class RecognizeActivity : Activity() {
         })
         songs.take(5).forEach { song ->
             val row = UI.row(this).apply {
-                background = UI.rippleBg(Color.WHITE, 16, 0x10111111)
+                background = UI.rippleBg(C.SURFACE, 16, 0x10111111)
                 elevation = UI.dp(1).toFloat()
                 setPadding(UI.dp(8), UI.dp(8), UI.dp(10), UI.dp(8))
                 isClickable = true

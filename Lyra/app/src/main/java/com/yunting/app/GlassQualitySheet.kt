@@ -45,8 +45,8 @@ object GlassQualitySheet {
             saturation = 155f
             enableSensorHighlight = true
             enableAdaptiveTint = false
-            overLight = true
-            setGlassTint(Color.WHITE, 0.26f)
+            overLight = !Theme.dark
+            setGlassTint(C.GLASS_TINT, 0.26f)
             isClickable = true
         }
         val content = UI.column(activity).apply {

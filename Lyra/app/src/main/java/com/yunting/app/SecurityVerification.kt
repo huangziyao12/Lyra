@@ -37,7 +37,7 @@ object SecurityVerification {
         if (activity.isFinishing || dialog?.isShowing == true) return
         val d = Dialog(activity)
         val root = UI.column(activity).apply {
-            background = UI.round(Color.WHITE, 24)
+            background = UI.round(C.SURFACE, 24)
             setPadding(UI.dp(22), UI.dp(20), UI.dp(22), UI.dp(18))
         }
         val iconBox = android.widget.FrameLayout(activity).apply {

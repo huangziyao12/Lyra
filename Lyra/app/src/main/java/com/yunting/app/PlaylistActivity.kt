@@ -103,7 +103,7 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
         }, actions))
 
         searchRow = UI.row(this).apply {
-            background = UI.round(Color.WHITE, 18)
+            background = UI.round(C.SURFACE, 18)
             setPadding(UI.dp(12), 0, UI.dp(10), 0)
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
@@ -178,7 +178,7 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
 
     private fun buildSelectionBar(): LinearLayout {
         val bar = UI.column(this).apply {
-            background = UI.round(Color.WHITE, 0)
+            background = UI.round(C.SURFACE, 0)
         }
         bar.addView(View(this).apply { setBackgroundColor(C.LINE) }, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -359,7 +359,7 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
             setPadding(UI.dp(8), UI.dp(4), UI.dp(8), UI.dp(10))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xFFFFF5F5.toInt(), C.BG),
+                intArrayOf(C.RED_SOFT, C.BG),
             ).apply { cornerRadius = UI.dp(18).toFloat() }
         }
         val top = UI.row(this).apply {
@@ -621,12 +621,12 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
         secondMessage: String,
         action: () -> Unit,
     ) {
-        AlertDialog.Builder(this)
+        UI.dialogBuilder(this)
             .setTitle(title)
             .setMessage(firstMessage)
             .setNegativeButton("取消", null)
             .setPositiveButton("继续") { _, _ ->
-                AlertDialog.Builder(this)
+                UI.dialogBuilder(this)
                     .setTitle("再次确认")
                     .setMessage(secondMessage)
                     .setNegativeButton("取消", null)

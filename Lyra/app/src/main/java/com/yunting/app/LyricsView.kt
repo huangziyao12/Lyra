@@ -22,6 +22,8 @@ class LyricsView(context: Context) : View(context) {
     private var current = -1
     private var status: String? = null
     private var large = false
+    private var scale = 1f
+    private var showTranslation = true
     private var blocks: List<Block> = emptyList()
     private var contentHeight = 0
     private var scrollY = 0f
@@ -36,6 +38,9 @@ class LyricsView(context: Context) : View(context) {
     }
     private val transPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    }
+    private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
     }
 
     private data class Block(
@@ -66,6 +71,19 @@ class LyricsView(context: Context) : View(context) {
             scrollY = targetScroll(current)
             invalidate()
         }
+    }
+
+    /** 字号倍率与翻译显示开关，变更后立即重排并保持当前行居中。 */
+    fun setStyle(scale: Float, showTranslation: Boolean) {
+        val nextScale = scale.coerceIn(0.85f, 1.4f)
+        if (abs(this.scale - nextScale) < 0.005f && this.showTranslation == showTranslation) return
+        this.scale = nextScale
+        this.showTranslation = showTranslation
+        reflow()
+        if (current >= 0) {
+            scrollY = targetScroll(current)
+        }
+        invalidate()
     }
 
     fun setStatus(text: String) {
@@ -167,14 +185,13 @@ class LyricsView(context: Context) : View(context) {
             return
         }
         val maxWidth = (width - dp(24)).coerceAtLeast(dp(40))
-        textPaint.textSize = dp(if (large) 19f else 14.5f)
-        transPaint.textSize = dp(if (large) 13f else 10.5f)
-        // 状态文字曾把 textAlign 设为 CENTER；StaticLayout 必须用 LEFT，
-        // 否则会和 ALIGN_CENTER 叠加，整行被推到一侧。
+        textPaint.textSize = dp((if (large) 19f else 14.5f) * scale)
+        transPaint.textSize = dp((if (large) 13f else 10.5f) * scale)
         textPaint.textAlign = Paint.Align.LEFT
         transPaint.textAlign = Paint.Align.LEFT
         textPaint.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         transPaint.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        val lineGap = dp((if (large) 14f else 11f) * scale).toInt()
         val result = ArrayList<Block>(lyrics.lines.size)
         var top = 0
         for (line in lyrics.lines) {
@@ -182,20 +199,20 @@ class LyricsView(context: Context) : View(context) {
                 .obtain(line.text, 0, line.text.length, textPaint, maxWidth)
                 .setAlignment(Layout.Alignment.ALIGN_CENTER)
                 .setIncludePad(false)
-                .setLineSpacing(dp(2f), 1f)
+                .setLineSpacing(dp(2.5f * scale), 1f)
                 .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
                 .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NORMAL)
                 .build()
-            val trans = if (line.translation.isNotBlank()) {
+            val trans = if (showTranslation && line.translation.isNotBlank()) {
                 StaticLayout.Builder
                     .obtain(line.translation, 0, line.translation.length, transPaint, maxWidth)
                     .setAlignment(Layout.Alignment.ALIGN_CENTER)
                     .setIncludePad(false)
-                    .setLineSpacing(dp(1f), 1f)
+                    .setLineSpacing(dp(1.5f * scale), 1f)
                     .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
                     .build()
             } else null
-            val h = text.height + (trans?.height ?: 0) + dp(11).toInt()
+            val h = text.height + (trans?.height ?: 0) + lineGap
             result.add(Block(text, trans, top, h))
             top += h
         }
@@ -234,9 +251,17 @@ class LyricsView(context: Context) : View(context) {
             val distance = abs(i - current)
             val textColor = when {
                 i == current -> C.RED
-                distance == 1 -> 0xFF5F5F66.toInt()
-                distance == 2 -> 0xFF8E8E95.toInt()
-                else -> 0xFFB6B6BC.toInt()
+                distance == 1 -> C.LYRIC_NEAR
+                distance == 2 -> C.LYRIC_MID
+                else -> C.LYRIC_FAR
+            }
+            if (i == current) {
+                // 当前行加柔和红色圆角底衬，长句换行时也能一眼定位
+                highlightPaint.color = if (Theme.dark) 0x2EEC4141 else 0x12EC4141
+                canvas.drawRoundRect(
+                    dp(4f), y + dp(2f), w - dp(4f), y + block.height - dp(3f),
+                    dp(14f), dp(14f), highlightPaint,
+                )
             }
             block.text.getPaint().color = textColor
             canvas.save()
@@ -245,7 +270,7 @@ class LyricsView(context: Context) : View(context) {
             canvas.restore()
             val trans = block.translation
             if (trans != null) {
-                trans.getPaint().color = if (i == current) 0xCCEC4141.toInt() else 0xFFA0A0A6.toInt()
+                trans.getPaint().color = if (i == current) 0xCCEC4141.toInt() else C.MUTED
                 canvas.save()
                 canvas.translate(x, y + block.text.height + dp(2f))
                 trans.draw(canvas)

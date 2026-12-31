@@ -117,7 +117,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private fun buildUi() {
         fun gradient(): GradientDrawable = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0xFFFCFCFD.toInt(), 0xFFF0F0F5.toInt()),
+            C.pageGradient(),
         )
         val root = FrameLayout(this).apply { background = gradient() }
         val dm = resources.displayMetrics
@@ -152,7 +152,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             layoutParams = LinearLayout.LayoutParams(coverSize, coverSize)
         }
         coverFrame = FrameLayout(this).apply {
-            background = UI.round(Color.WHITE, 20)
+            background = UI.round(C.SURFACE, 20)
             clipToOutline = true
             elevation = UI.dp(9).toFloat()
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -188,6 +188,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         lyricsView = LyricsView(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, lyricHeight)
             setStatus("歌词加载中…")
+            setStyle(Store.lyricScale, Store.lyricTranslation)
             isClickable = true
             setOnClickListener { toggleLyricsOnly() }
         }
@@ -215,8 +216,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             blurAmount = 0.07f
             saturation = 170f
             enableAdaptiveTint = false
-            overLight = true
-            setGlassTint(Color.WHITE, 0.30f)
+            overLight = !Theme.dark
+            setGlassTint(C.GLASS_TINT, 0.30f)
             setPadding(UI.dp(14), 0, UI.dp(14), 0)
         }
         titlePill.addView(UI.text(this, "正在播放", 12.5f, C.TEXT, true).apply {
@@ -247,7 +248,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         val bottom = UI.column(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0x00F7F7FA, 0xE6F7F7FA.toInt()),
+                intArrayOf(C.FADE_TOP, C.FADE_BOTTOM),
             )
             setPadding(UI.dp(18), UI.dp(26), UI.dp(18), UI.dp(12))
             layoutParams = FrameLayout.LayoutParams(
@@ -259,7 +260,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         seekBar = ClimaxSeekBar(this).apply {
             max = 1000
             progressTintList = ColorStateList.valueOf(C.RED)
-            progressBackgroundTintList = ColorStateList.valueOf(0x1F000000)
+            progressBackgroundTintList = ColorStateList.valueOf(if (Theme.dark) 0x33FFFFFF else 0x1F000000)
             thumbTintList = ColorStateList.valueOf(C.RED)
             splitTrack = false
             setPadding(UI.dp(10), 0, UI.dp(10), 0)
@@ -313,8 +314,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             enableChromaticDispersion = false
             blurAmount = 0f
             enableAdaptiveTint = false
-            overLight = true
-            setGlassTint(Color.WHITE, 0.98f)
+            overLight = !Theme.dark
+            setGlassTint(C.GLASS_TINT, 0.98f)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, UI.dp(32))
             isClickable = true
         }
@@ -585,8 +586,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             refractionHeight = UI.dp(5).toFloat()
             blurAmount = 0.08f
             enableAdaptiveTint = false
-            overLight = true
-            setGlassTint(Color.WHITE, 0.28f)
+            overLight = !Theme.dark
+            setGlassTint(C.GLASS_TINT, 0.28f)
             isClickable = true
             layoutParams = LinearLayout.LayoutParams(size, size)
         }
@@ -611,6 +612,14 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             this,
             "播放菜单",
             listOf(
+                GlassMenuEntry(
+                    "播放音质",
+                    "首选 ${qualityOf(Store.quality).label} · 当前 ${PlayerController.qualityText}",
+                ),
+                GlassMenuEntry(
+                    "歌词显示",
+                    "字号${lyricScaleLabel()} · 翻译${if (Store.lyricTranslation) "开" else "关"}",
+                ),
                 GlassMenuEntry("播放速度", "${PlayerController.playbackSpeed}x"),
                 GlassMenuEntry("分享歌曲", song.name),
                 GlassMenuEntry("收藏到我喜欢"),
@@ -628,21 +637,62 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             ),
         ) { which ->
             when (which) {
-                0 -> showSpeedMenu()
-                1 -> shareSong(song)
-                2 -> SongActions.favorite(this, song)
-                3 -> PlaylistPicker.pick(this, listOf(song.id))
-                4 -> download()
-                5 -> showQueue()
-                6 -> openArtist()
-                7 -> openAlbum()
-                8 -> showSoundEffectMenu()
-                9 -> {
+                0 -> showQualityPanel()
+                1 -> showLyricStyleMenu()
+                2 -> showSpeedMenu()
+                3 -> shareSong(song)
+                4 -> SongActions.favorite(this, song)
+                5 -> PlaylistPicker.pick(this, listOf(song.id))
+                6 -> download()
+                7 -> showQueue()
+                8 -> openArtist()
+                9 -> openAlbum()
+                10 -> showSoundEffectMenu()
+                11 -> {
                     Store.vinylTheme = !Store.vinylTheme
                     updateThemeViews()
                 }
-                10 -> showSleepTimerMenu()
+                12 -> showSleepTimerMenu()
             }
+        }
+    }
+
+    private fun lyricScaleLabel(): String = when {
+        Store.lyricScale <= 0.95f -> "小"
+        Store.lyricScale <= 1.05f -> "标准"
+        Store.lyricScale <= 1.2f -> "大"
+        else -> "超大"
+    }
+
+    private fun applyLyricStyle() {
+        if (::lyricsView.isInitialized) {
+            lyricsView.setStyle(Store.lyricScale, Store.lyricTranslation)
+        }
+    }
+
+    private fun showLyricStyleMenu() {
+        val scales = listOf(0.9f, 1f, 1.15f, 1.3f)
+        val labels = listOf("小", "标准", "大", "超大")
+        val current = scales.indexOfFirst { kotlin.math.abs(Store.lyricScale - it) < 0.02f }.coerceAtLeast(1)
+        val entries = scales.mapIndexed { index, _ ->
+            GlassMenuEntry(
+                "字号：${labels[index]}",
+                if (index == 0) "紧凑，一屏显示更多歌词" else if (index == 3) "醒目，适合投屏或远处观看" else "",
+                selected = index == current,
+            )
+        } + GlassMenuEntry(
+            "显示翻译",
+            if (Store.lyricTranslation) "已开启，有中文翻译时双语显示" else "已关闭，只显示原文歌词",
+            selected = Store.lyricTranslation,
+        )
+        GlassMenuSheet.show(this, "歌词显示", entries) { which ->
+            if (which in scales.indices) {
+                Store.lyricScale = scales[which]
+            } else {
+                Store.lyricTranslation = !Store.lyricTranslation
+            }
+            applyLyricStyle()
+            Haptics.tap()
         }
     }
 
@@ -805,8 +855,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             saturation = 155f
             enableSensorHighlight = true
             enableAdaptiveTint = false
-            overLight = true
-            setGlassTint(Color.WHITE, 0.24f)
+            overLight = !Theme.dark
+            setGlassTint(C.GLASS_TINT, 0.24f)
             isClickable = true
         }
         panelContent = UI.column(this).apply {
@@ -897,7 +947,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         val song = PlayerController.current ?: return
         overlayMode = MODE_QUALITY
         showOverlayShell()
-        val list = startPanel("切换音质 · ${song.name}")
+        val list = startPanel("切换音质 · 当前 ${PlayerController.qualityText}")
         QUALITIES.forEach { q ->
             val selected = Store.quality == q.key
             val row = UI.row(this).apply {
@@ -1003,7 +1053,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
         val searchRow = UI.row(this)
         val searchBox = UI.row(this).apply {
-            background = UI.strokeRound(Color.WHITE, 20, 1, C.LINE)
+            background = UI.strokeRound(C.SURFACE, 20, 1, C.LINE)
             setPadding(UI.dp(12), 0, UI.dp(4), 0)
             layoutParams = LinearLayout.LayoutParams(0, UI.dp(42), 1f)
         }

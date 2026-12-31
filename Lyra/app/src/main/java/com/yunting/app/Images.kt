@@ -97,7 +97,8 @@ class CoverView(context: Context) : View(context) {
     private var cachedShader: BitmapShader? = null
     private var currentUrl: String = ""
     private var radius: Float = UI.dp(10).toFloat()
-    private var placeholder: Int = 0xFFEDEDF1.toInt()
+    private var placeholder: Int = 0
+    private var placeholderSet: Boolean = false
 
     fun setRadiusDp(value: Int) {
         radius = UI.dp(value).toFloat()
@@ -106,6 +107,7 @@ class CoverView(context: Context) : View(context) {
 
     fun setPlaceholder(color: Int) {
         placeholder = color
+        placeholderSet = true
         invalidate()
     }
 
@@ -133,7 +135,8 @@ class CoverView(context: Context) : View(context) {
         path.addRoundRect(0f, 0f, w, h, radius, radius, Path.Direction.CW)
         canvas.save()
         canvas.clipPath(path)
-        canvas.drawColor(placeholder)
+        val ph = if (placeholderSet) placeholder else C.SURFACE_2
+        canvas.drawColor(ph)
         val bmp = bitmap
         if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
             val scale = maxOf(w / bmp.width, h / bmp.height)
@@ -151,9 +154,9 @@ class CoverView(context: Context) : View(context) {
                 canvas.drawRect(0f, 0f, w, h, shaderPaint)
             }
         } else {
-            paint.color = placeholder
+            paint.color = ph
             canvas.drawRect(0f, 0f, w, h, paint)
-            paint.color = 0x22000000
+            paint.color = if (Theme.dark) 0x33FFFFFF else 0x22000000
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = UI.dp(1).toFloat()
             canvas.drawCircle(w / 2f, h / 2f, minOf(w, h) * 0.14f, paint)

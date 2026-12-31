@@ -38,7 +38,7 @@ object SongActions {
         if (activity != null) {
             GlassMenuSheet.show(activity, song.name, entries, handler)
         } else {
-            AlertDialog.Builder(context)
+            UI.dialogBuilder(context)
                 .setTitle(song.name)
                 .setItems(entries.map { it.label }.toTypedArray()) { _, which -> handler(which) }
                 .setNegativeButton("取消", null)
@@ -121,7 +121,7 @@ object PlaylistPicker {
                             add(context, lists[which], songIds)
                         }
                     } else {
-                        AlertDialog.Builder(context)
+                        UI.dialogBuilder(context)
                             .setTitle("添加到歌单")
                             .setItems(lists.map { it.name }.toTypedArray()) { _, which ->
                                 add(context, lists[which], songIds)

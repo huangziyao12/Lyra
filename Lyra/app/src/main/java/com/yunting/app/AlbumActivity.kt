@@ -25,7 +25,7 @@ class AlbumActivity : Activity() {
         val root = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xFFFCFCFD.toInt(), 0xFFF0F0F5.toInt()),
+                C.pageGradient(),
             )
         }
         val scroll = ScrollView(this).apply { isFillViewport = true }

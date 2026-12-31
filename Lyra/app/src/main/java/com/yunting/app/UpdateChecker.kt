@@ -348,7 +348,7 @@ object UpdateChecker {
             if (sizeText.isNotBlank()) append("\n").append(sizeText)
             if (notes.isNotBlank()) append("\n\n").append(notes)
         }
-        AlertDialog.Builder(activity)
+        UI.dialogBuilder(activity)
             .setTitle("发现新版本 v${info.version}")
             .setMessage(msg)
             .setPositiveButton("立即更新") { _, _ -> downloadAndInstall(activity, info) }
@@ -360,7 +360,7 @@ object UpdateChecker {
     }
 
     private fun downloadAndInstall(activity: Activity, info: UpdateInfo) {
-        val progress = AlertDialog.Builder(activity)
+        val progress = UI.dialogBuilder(activity)
             .setTitle("正在下载 v${info.version}")
             .setMessage("正在连接最快的下载节点…")
             .setCancelable(false)

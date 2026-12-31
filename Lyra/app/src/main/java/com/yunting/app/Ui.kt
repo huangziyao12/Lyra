@@ -18,18 +18,36 @@ import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.roundToInt
 
+object Theme {
+    @JvmField
+    var dark: Boolean = false
+}
+
 object C {
-    const val BG = 0xFFF6F6F8.toInt()
-    const val SURFACE = 0xFFFFFFFF.toInt()
-    const val SURFACE_2 = 0xFFF0F0F3.toInt()
+    val BG: Int get() = if (Theme.dark) 0xFF0F0F12.toInt() else 0xFFF6F6F8.toInt()
+    val SURFACE: Int get() = if (Theme.dark) 0xFF1B1B21.toInt() else 0xFFFFFFFF.toInt()
+    val SURFACE_2: Int get() = if (Theme.dark) 0xFF26262D.toInt() else 0xFFF0F0F3.toInt()
     const val RED = 0xFFEC4141.toInt()
     const val RED_DARK = 0xFFD63030.toInt()
-    const val TEXT = 0xFF17171A.toInt()
-    const val MUTED = 0xFF85858C.toInt()
-    const val FAINT = 0xFFB0B0B6.toInt()
-    const val LINE = 0x14000000
-    const val RED_SOFT = 0xFFFFF0F0.toInt()
+    val TEXT: Int get() = if (Theme.dark) 0xFFF2F2F5.toInt() else 0xFF17171A.toInt()
+    val MUTED: Int get() = if (Theme.dark) 0xFFA2A2AC.toInt() else 0xFF85858C.toInt()
+    val FAINT: Int get() = if (Theme.dark) 0xFF777781.toInt() else 0xFFB0B0B6.toInt()
+    val LINE: Int get() = if (Theme.dark) 0x24FFFFFF else 0x14000000
+    val RED_SOFT: Int get() = if (Theme.dark) 0xFF3A2225.toInt() else 0xFFFFF0F0.toInt()
     const val GREEN = 0xFF35B57A.toInt()
+
+    /** 页面渐变与玻璃面板在深色下的动态色 */
+    val BG_TOP: Int get() = if (Theme.dark) 0xFF0E0E11.toInt() else 0xFFFCFCFD.toInt()
+    val BG_BOTTOM: Int get() = if (Theme.dark) 0xFF141418.toInt() else 0xFFF0F0F5.toInt()
+    val FADE_TOP: Int get() = if (Theme.dark) 0x00141418 else 0x00F7F7FA
+    val FADE_BOTTOM: Int get() = if (Theme.dark) 0xF2141418.toInt() else 0xE6F7F7FA.toInt()
+    val GLASS_TINT: Int get() = if (Theme.dark) 0xFF17171C.toInt() else 0xFFFFFFFF.toInt()
+    val SWITCH_OFF: Int get() = if (Theme.dark) 0x44FFFFFF else 0x33000000
+    val LYRIC_NEAR: Int get() = if (Theme.dark) 0xFFD8D8DE.toInt() else 0xFF5F5F66.toInt()
+    val LYRIC_MID: Int get() = if (Theme.dark) 0xFFA8A8B2.toInt() else 0xFF8E8E95.toInt()
+    val LYRIC_FAR: Int get() = if (Theme.dark) 0xFF777781.toInt() else 0xFFB6B6BC.toInt()
+
+    fun pageGradient(): IntArray = intArrayOf(BG_TOP, BG_BOTTOM)
 }
 
 object UI {
@@ -73,8 +91,17 @@ object UI {
 
     fun rippleBg(color: Int, radiusDp: Int, ripple: Int = 0x16111111): RippleDrawable {
         val shape = round(color, radiusDp)
-        return RippleDrawable(ColorStateList.valueOf(ripple), shape, null)
+        val rgb = ripple and 0x00FFFFFF
+        val rippleColor = if (Theme.dark && (ripple ushr 24) < 0x40 && (rgb == 0x00111111 || rgb == 0)) {
+            0x26FFFFFF
+        } else ripple
+        return RippleDrawable(ColorStateList.valueOf(rippleColor), shape, null)
     }
+
+    /** 深色模式下使用深色系统对话框主题 */
+    fun dialogBuilder(ctx: Context): AlertDialog.Builder =
+        if (Theme.dark) AlertDialog.Builder(ctx, android.R.style.Theme_Material_Dialog_Alert)
+        else AlertDialog.Builder(ctx)
 
     fun row(ctx: Context): LinearLayout = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -188,9 +215,10 @@ object UI {
     fun statusBar(activity: Activity) {
         val window = activity.window
         window.statusBarColor = C.BG
-        window.navigationBarColor = Color.WHITE
+        window.navigationBarColor = if (Theme.dark) C.BG else Color.WHITE
         @Suppress("DEPRECATION")
-        var flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        val flags = if (Theme.dark) 0 else
+            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         @Suppress("DEPRECATION")
         run { window.decorView.systemUiVisibility = flags }
     }
@@ -205,7 +233,7 @@ object UI {
             if (q.vip) "${q.label}    ${q.detail}" else "${q.label}    ${q.detail}"
         }.toTypedArray()
         val index = QUALITIES.indexOfFirst { it.key == selected }.coerceAtLeast(0)
-        AlertDialog.Builder(ctx)
+        dialogBuilder(ctx)
             .setTitle(title)
             .setSingleChoiceItems(labels, index) { dialog, which ->
                 dialog.dismiss()
@@ -216,7 +244,7 @@ object UI {
     }
 
     fun confirm(ctx: Context, title: String, message: String, ok: String = "确定", onOk: () -> Unit) {
-        AlertDialog.Builder(ctx)
+        dialogBuilder(ctx)
             .setTitle(title)
             .setMessage(message)
             .setPositiveButton(ok) { _, _ -> onOk() }

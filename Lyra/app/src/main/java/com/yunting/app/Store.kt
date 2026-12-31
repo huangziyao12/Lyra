@@ -57,6 +57,27 @@ object Store {
             prefs.edit().putBoolean("haptics", value).apply()
         }
 
+    /** 深色模式 */
+    var darkMode: Boolean
+        get() = prefs.getBoolean("dark_mode", false)
+        set(value) {
+            prefs.edit().putBoolean("dark_mode", value).apply()
+        }
+
+    /** 歌词字号倍率：0.9 小 / 1.0 标准 / 1.15 大 / 1.3 超大 */
+    var lyricScale: Float
+        get() = prefs.getFloat("lyric_scale", 1f).coerceIn(0.85f, 1.4f)
+        set(value) {
+            prefs.edit().putFloat("lyric_scale", value.coerceIn(0.85f, 1.4f)).apply()
+        }
+
+    /** 歌词页是否显示翻译 */
+    var lyricTranslation: Boolean
+        get() = prefs.getBoolean("lyric_translation", true)
+        set(value) {
+            prefs.edit().putBoolean("lyric_translation", value).apply()
+        }
+
     /** 播放模式：list / single / shuffle */
     var playMode: String
         get() = prefs.getString("play_mode", "list").orEmpty()
