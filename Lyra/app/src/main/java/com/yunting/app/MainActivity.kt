@@ -206,8 +206,9 @@ class MainActivity : Activity(), PlayerController.Listener {
             bottomMargin = UI.dp(if (land) 6 else 8)
         })
         if (land) {
-            navPanel = null
-            root.addView(buildLandscapeRail(), FrameLayout.LayoutParams(
+            val rail = buildLandscapeRail()
+            navPanel = rail
+            root.addView(rail, FrameLayout.LayoutParams(
                 UI.dp(68),
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.START or Gravity.CENTER_VERTICAL,
@@ -240,6 +241,56 @@ class MainActivity : Activity(), PlayerController.Listener {
     /** 横屏左侧液态玻璃导航栏，替代底部横向 Tab，释放纵向空间给内容。 */
     private fun buildLandscapeRail(): View {
         railItems.clear()
+        if (!GlassCompat.legacy) {
+            // 与竖屏底部导航同一套：玻璃滴可上下拖动选择、松手弹性吸附、透镜放大
+            val rail = VerticalTabRail(this).apply {
+                cornerRadius = UI.dp(32).toFloat()
+                material = GlassMaterial.REGULAR
+                backdropSource = content
+                enableDynamicBackground = true
+                enablePressEffect = false
+                enableShadow = false
+                enableEdgeHighlight = true
+                enableChromaticDispersion = true
+                dispersionStrength = 0.06f
+                bevelWidth = UI.dp(12).toFloat()
+                refractionHeight = UI.dp(7).toFloat()
+                refractionFalloff = 2.2f
+                blurAmount = 0.12f
+                saturation = 150f
+                enableSensorHighlight = true
+                enableAdaptiveTint = false
+                setGlassTint(C.GLASS_TINT, 0.32f)
+                selectedTintColor = C.RED
+                normalTintColor = C.MUTED
+                setTabs(
+                    listOf(
+                        VerticalTabRail.TabItem(
+                            "首页",
+                            ContextCompat.getDrawable(this@MainActivity, R.drawable.ic_tab_home),
+                        ),
+                        VerticalTabRail.TabItem(
+                            "搜索",
+                            ContextCompat.getDrawable(this@MainActivity, R.drawable.ic_tab_search),
+                        ),
+                        VerticalTabRail.TabItem(
+                            "下载",
+                            ContextCompat.getDrawable(this@MainActivity, R.drawable.ic_tab_download),
+                        ),
+                        VerticalTabRail.TabItem(
+                            "我的",
+                            ContextCompat.getDrawable(this@MainActivity, R.drawable.ic_tab_user),
+                        ),
+                    ),
+                )
+                onTabSelected = { index ->
+                    if (!syncingTabBar) showTab(index)
+                }
+                forceDarkMode(Theme.dark)
+            }
+            return rail
+        }
+        // Android 8.1 旧系统回退：普通玻璃底卡片 + 点击项
         val rail = AppGlassView(this).apply {
             cornerRadius = UI.dp(32).toFloat()
             material = GlassMaterial.REGULAR
@@ -380,12 +431,17 @@ class MainActivity : Activity(), PlayerController.Listener {
     }
 
     private fun setNavBackdrop(view: View) {
-        (navPanel as? LightTabBar)?.backdropSource = view
+        when (val bar = navPanel) {
+            is LightTabBar -> bar.backdropSource = view
+            is VerticalTabRail -> bar.backdropSource = view
+            else -> {}
+        }
     }
 
     private fun setNavIndex(index: Int) {
         when (val bar = navPanel) {
             is LightTabBar -> bar.selectedIndex = index
+            is VerticalTabRail -> bar.selectedIndex = index
             is LegacyTabBar -> bar.selectedIndex = index
             else -> {}
         }
