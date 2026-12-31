@@ -11,8 +11,8 @@ android {
         applicationId = "com.yunting.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 80
-        versionName = "2.6.20"
+        versionCode = 81
+        versionName = "2.6.21"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }

@@ -34,6 +34,7 @@ class AppGlassView(context: Context) : FrameLayout(context) {
                 enablePressEffect = false
                 // 玻璃层是最底层子 View；把触摸转发给外层，同时给出按压缩放
                 setOnTouchListener { _, event ->
+                    if (!this@AppGlassView.isClickable || !this@AppGlassView.isEnabled) return@setOnTouchListener false
                     when (event.actionMasked) {
                         android.view.MotionEvent.ACTION_DOWN -> {
                             this@AppGlassView.animate()

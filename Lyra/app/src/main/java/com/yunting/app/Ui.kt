@@ -6,7 +6,9 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.view.Gravity
@@ -48,6 +50,33 @@ object C {
     val LYRIC_FAR: Int get() = if (Theme.dark) 0xFF777781.toInt() else 0xFFB6B6BC.toInt()
 
     fun pageGradient(): IntArray = intArrayOf(BG_TOP, BG_BOTTOM)
+
+    /** 主界面环境背景：柔和底色叠三层彩色光晕，给液态玻璃提供可折射的层次。 */
+    fun ambientBackdrop(ctx: Context): Drawable {
+        val dm = ctx.resources.displayMetrics
+        val radius = maxOf(dm.widthPixels, dm.heightPixels).toFloat() * 0.72f
+        fun glow(color: Int, cx: Float, cy: Float, r: Float): GradientDrawable =
+            GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                colors = intArrayOf(color, Color.TRANSPARENT)
+                gradientType = GradientDrawable.RADIAL_GRADIENT
+                setGradientCenter(cx, cy)
+                setGradientRadius(r)
+            }
+        val base = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, pageGradient())
+        val layers: Array<Drawable> = if (Theme.dark) arrayOf(
+            base,
+            glow(0x55B3243A.toInt(), 0.86f, 0.08f, radius),
+            glow(0x3A3E46C8.toInt(), 0.06f, 0.58f, radius * 0.85f),
+            glow(0x2E6A2E7A.toInt(), 0.92f, 0.88f, radius * 0.80f),
+        ) else arrayOf(
+            base,
+            glow(0x66FF7B8A.toInt(), 0.88f, 0.06f, radius),
+            glow(0x4DFFC08A.toInt(), 0.04f, 0.52f, radius * 0.85f),
+            glow(0x3D8AA4FF.toInt(), 0.95f, 0.86f, radius * 0.80f),
+        )
+        return LayerDrawable(layers)
+    }
 }
 
 object UI {

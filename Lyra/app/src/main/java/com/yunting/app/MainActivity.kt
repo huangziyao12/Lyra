@@ -8,7 +8,6 @@ import android.content.res.Configuration
 import android.app.DownloadManager
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.content.res.ColorStateList
 import android.widget.Switch
 import android.os.Build
@@ -179,9 +178,9 @@ class MainActivity : Activity(), PlayerController.Listener {
 
     private fun buildRoot() {
         val land = UI.isLandscape(this)
-        val root = FrameLayout(this).apply { setBackgroundColor(C.BG) }
+        val root = FrameLayout(this).apply { background = UI.ambientBackdrop(this) }
         content = FrameLayout(this).apply {
-            setBackgroundColor(C.BG)
+            background = UI.ambientBackdrop(this)
             if (land) setPadding(UI.dp(88), 0, 0, 0)
         }
         root.addView(content, FrameLayout.LayoutParams(
@@ -492,73 +491,131 @@ class MainActivity : Activity(), PlayerController.Listener {
 
     // ---------------- 首页 ----------------
 
+    /** 主页液态玻璃卡片：与播放页、导航栏同一套玻璃参数。 */
+    private fun glassSurface(
+        radiusDp: Int,
+        tintColor: Int = C.GLASS_TINT,
+        tintAlpha: Float = 0.30f,
+        dispersion: Float = 0.05f,
+        bevelDp: Int = 12,
+        refractionDp: Int = 7,
+    ): AppGlassView = AppGlassView(this).apply {
+        cornerRadius = UI.dp(radiusDp).toFloat()
+        material = GlassMaterial.REGULAR
+        backdropSource = content
+        enableDynamicBackground = true
+        enablePressEffect = false
+        enableShadow = false
+        enableEdgeHighlight = true
+        enableChromaticDispersion = true
+        dispersionStrength = dispersion
+        bevelWidth = UI.dp(bevelDp).toFloat()
+        refractionHeight = UI.dp(refractionDp).toFloat()
+        refractionFalloff = 2.2f
+        blurAmount = 0.10f
+        saturation = 150f
+        enableAdaptiveTint = false
+        overLight = !Theme.dark
+        setGlassTint(tintColor, tintAlpha)
+    }
+
     private fun buildHome(): View {
         val scroll = ScrollView(this).apply { isFillViewport = true }
         val body = UI.column(this).apply {
             setPadding(UI.dp(16), UI.dp(12), UI.dp(16), if (UI.isLandscape(this@MainActivity)) UI.dp(84) else UI.dp(158))
         }
-        val header = UI.row(this)
+
+        // 顶部问候玻璃卡：问候语 + 标题 + 头像
+        val headerCard = glassSurface(26, tintAlpha = 0.26f, dispersion = 0.06f, bevelDp = 14, refractionDp = 8)
+        val headerInner = UI.row(this).apply {
+            setPadding(UI.dp(16), UI.dp(14), UI.dp(12), UI.dp(14))
+        }
         val titles = UI.column(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        titles.addView(UI.text(this, greeting(), 12f, C.MUTED))
-        titles.addView(UI.text(this, "发现好音乐", 26f, C.TEXT, true).apply {
+        titles.addView(UI.text(this, greeting(), 11.5f, C.MUTED))
+        titles.addView(UI.text(this, "发现好音乐", 25f, C.TEXT, true).apply {
             setPadding(0, UI.dp(3), 0, 0)
         })
-        header.addView(titles)
-        val avatar = avatarView(this, Store.profile(), 40).apply {
+        headerInner.addView(titles)
+        val avatar = avatarView(this, Store.profile(), 42).apply {
             isClickable = true
-            setOnClickListener { showTab(TAB_MINE) }
+            setOnClickListener {
+                Haptics.tap()
+                showTab(TAB_MINE)
+            }
         }
-        header.addView(avatar)
-        body.addView(header)
+        headerInner.addView(avatar)
+        headerCard.addView(headerInner, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
+        body.addView(headerCard, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
 
-        body.addView(UI.gap(this, 16))
-        val searchPill = UI.row(this).apply {
-            background = UI.rippleBg(C.SURFACE, 24, 0x10111111)
-            setPadding(UI.dp(14), 0, UI.dp(16), 0)
+        // 搜索胶囊
+        val searchPill = glassSurface(999, tintAlpha = 0.24f, dispersion = 0.06f, bevelDp = 10, refractionDp = 6).apply {
             isClickable = true
-            setOnClickListener { showTab(1, focusSearch = true) }
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, UI.dp(46))
-            elevation = UI.dp(1).toFloat()
+            setOnClickListener {
+                Haptics.tap()
+                showTab(1, focusSearch = true)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                UI.dp(48),
+            ).apply { topMargin = UI.dp(14) }
         }
-        searchPill.addView(UI.icon(this, Icon.SEARCH, C.FAINT, 19))
-        searchPill.addView(UI.text(this, "搜索歌曲、歌手、专辑、歌单", 13f, C.FAINT).apply {
+        val searchInner = UI.row(this).apply {
+            setPadding(UI.dp(16), 0, UI.dp(16), 0)
+        }
+        searchInner.addView(UI.icon(this, Icon.SEARCH, C.RED, 19))
+        searchInner.addView(UI.text(this, "搜索歌曲、歌手、专辑、歌单", 13f, C.MUTED).apply {
             setPadding(UI.dp(10), 0, 0, 0)
         })
+        searchPill.addView(searchInner, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
         body.addView(searchPill)
 
-        val fmCard = UI.row(this).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(0xFFEC4141.toInt(), 0xFFFF7B7B.toInt()),
-            ).apply { cornerRadius = UI.dp(20).toFloat() }
-            clipToOutline = true
-            elevation = UI.dp(3).toFloat()
-            setPadding(UI.dp(18), UI.dp(12), UI.dp(16), UI.dp(12))
+        // 私人 FM 红色液态玻璃卡
+        val fmCard = glassSurface(22, tintColor = C.RED, tintAlpha = 0.68f, dispersion = 0.08f, bevelDp = 14, refractionDp = 8).apply {
             isClickable = true
             setOnClickListener { openPrivateFm() }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                UI.dp(66),
+                UI.dp(68),
             ).apply { topMargin = UI.dp(14) }
+        }
+        val fmInner = UI.row(this).apply {
+            setPadding(UI.dp(18), UI.dp(12), UI.dp(16), UI.dp(12))
         }
         val fmTexts = UI.column(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         fmTexts.addView(UI.text(this, "私人 FM", 16f, Color.WHITE, true))
-        fmTexts.addView(UI.text(this, "根据你的口味连续推荐，点击直接播放", 10.5f, 0xCCFFFFFF.toInt()).apply {
+        fmTexts.addView(UI.text(this, "根据你的口味连续推荐，点击直接播放", 10.5f, 0xE6FFFFFF.toInt()).apply {
             setPadding(0, UI.dp(3), 0, 0)
         })
-        fmCard.addView(fmTexts)
-        fmCard.addView(UI.icon(this, Icon.PLAY, Color.WHITE, 22))
+        fmInner.addView(fmTexts)
+        val fmPlay = FrameLayout(this).apply {
+            background = UI.round(0x33FFFFFF, 19)
+            layoutParams = LinearLayout.LayoutParams(UI.dp(38), UI.dp(38))
+        }
+        fmPlay.addView(UI.icon(this, Icon.PLAY, Color.WHITE, 20), FrameLayout.LayoutParams(
+            UI.dp(20), UI.dp(20), Gravity.CENTER,
+        ))
+        fmInner.addView(fmPlay)
+        fmCard.addView(fmInner, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
         body.addView(fmCard)
 
-        body.addView(UI.gap(this, 10))
-        val recognizeCard = UI.row(this).apply {
-            background = UI.rippleBg(C.SURFACE, 18, 0x10111111)
-            elevation = UI.dp(1).toFloat()
-            setPadding(UI.dp(16), UI.dp(11), UI.dp(14), UI.dp(11))
+        // 听歌识曲玻璃卡
+        val recognizeCard = glassSurface(20, tintAlpha = 0.28f, dispersion = 0.05f, bevelDp = 12, refractionDp = 6).apply {
             isClickable = true
             setOnClickListener {
                 Haptics.tap()
@@ -566,41 +623,81 @@ class MainActivity : Activity(), PlayerController.Listener {
             }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                UI.dp(58),
-            )
+                UI.dp(62),
+            ).apply { topMargin = UI.dp(12) }
         }
-        recognizeCard.addView(UI.icon(this, Icon.MIC, C.RED, 22))
+        val recInner = UI.row(this).apply {
+            setPadding(UI.dp(14), UI.dp(10), UI.dp(14), UI.dp(10))
+        }
+        val micBadge = FrameLayout(this).apply {
+            background = UI.round(C.RED_SOFT, 19)
+            layoutParams = LinearLayout.LayoutParams(UI.dp(38), UI.dp(38))
+        }
+        micBadge.addView(UI.icon(this, Icon.MIC, C.RED, 20), FrameLayout.LayoutParams(
+            UI.dp(20), UI.dp(20), Gravity.CENTER,
+        ))
+        recInner.addView(micBadge)
         val recTexts = UI.column(this).apply {
-            setPadding(UI.dp(10), 0, 0, 0)
+            setPadding(UI.dp(11), 0, 0, 0)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         recTexts.addView(UI.text(this, "听歌识曲", 14f, C.TEXT, true))
         recTexts.addView(UI.text(this, "听一段正在播放的音乐，识别歌曲", 10f, C.MUTED).apply {
             setPadding(0, UI.dp(3), 0, 0)
         })
-        recognizeCard.addView(recTexts)
-        recognizeCard.addView(UI.icon(this, Icon.ARROW, C.FAINT, 16))
+        recInner.addView(recTexts)
+        recInner.addView(UI.icon(this, Icon.ARROW, C.FAINT, 16))
+        recognizeCard.addView(recInner, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
         body.addView(recognizeCard)
 
-        body.addView(UI.gap(this, 24))
+        // 推荐歌单：标题在外，歌单网格装进一整块液态玻璃面板
+        body.addView(UI.gap(this, 22))
         body.addView(UI.sectionHeader(this, "推荐歌单"))
-        homeUpdatedText = UI.text(this, "下拉刷新推荐", 10.5f, C.FAINT).apply {
-            setPadding(0, UI.dp(2), 0, UI.dp(2))
-        }
-        body.addView(homeUpdatedText)
         body.addView(UI.gap(this, 10))
+        val playlistPanel = glassSurface(26, tintAlpha = 0.28f, dispersion = 0.05f, bevelDp = 14, refractionDp = 8)
+        val playlistInner = UI.column(this).apply {
+            setPadding(UI.dp(12), UI.dp(12), UI.dp(12), UI.dp(4))
+        }
+        homeUpdatedText = UI.text(this, "下拉刷新推荐", 10.5f, C.FAINT).apply {
+            setPadding(UI.dp(2), 0, 0, UI.dp(10))
+        }
+        playlistInner.addView(homeUpdatedText)
         homeGrid = UI.column(this).apply {
             addView(UI.loading(this@MainActivity, "正在挑选好歌单…"))
         }
-        body.addView(homeGrid)
+        playlistInner.addView(homeGrid)
+        playlistPanel.addView(playlistInner, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
+        body.addView(playlistPanel, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
 
-        body.addView(UI.gap(this, 18))
+        // 新歌速递：列表装进一整块液态玻璃面板
+        body.addView(UI.gap(this, 20))
         body.addView(UI.sectionHeader(this, "新歌速递"))
-        body.addView(UI.gap(this, 4))
+        body.addView(UI.gap(this, 10))
+        val songsPanel = glassSurface(24, tintAlpha = 0.28f, dispersion = 0.04f, bevelDp = 12, refractionDp = 7)
+        val songsInner = UI.column(this).apply {
+            setPadding(UI.dp(6), UI.dp(6), UI.dp(6), UI.dp(6))
+        }
         homeSongs = UI.column(this)
-        body.addView(homeSongs)
+        songsInner.addView(homeSongs)
+        songsPanel.addView(songsInner, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
+        body.addView(songsPanel, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
 
-        body.addView(UI.gap(this, 12))
+        body.addView(UI.gap(this, 16))
         body.addView(UI.text(this, "音乐来自网易云 · 仅用于个人学习与试听", 10.5f, C.FAINT).apply {
             gravity = Gravity.CENTER
         })
@@ -725,7 +822,8 @@ class MainActivity : Activity(), PlayerController.Listener {
         val screen = if (land) minOf(availW, UI.dp(960)) else availW
         val columns = if (land) 4 else 2
         val gap = UI.dp(12)
-        val cover = (screen - UI.dp(32) - gap * (columns - 1)) / columns
+        // 屏幕宽度减去页面左右 16dp、玻璃面板左右 12dp 内边距
+        val cover = (screen - UI.dp(56) - gap * (columns - 1)) / columns
         for (chunk in lists.take(16).chunked(columns)) {
             val row = UI.row(this)
             for ((idx, p) in chunk.withIndex()) {
@@ -757,6 +855,18 @@ class MainActivity : Activity(), PlayerController.Listener {
                 onDownload = { promptDownload(song) },
                 onMore = { SongActions.show(this, song) },
             ))
+            if (i < minOf(songs.size, 8) - 1) {
+                songBox.addView(View(this).apply {
+                    background = UI.round(C.LINE, 0)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        1,
+                    ).apply {
+                        leftMargin = UI.dp(56)
+                        rightMargin = UI.dp(8)
+                    }
+                })
+            }
         }
     }
 
