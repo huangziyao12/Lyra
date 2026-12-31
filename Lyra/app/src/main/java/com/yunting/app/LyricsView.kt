@@ -6,13 +6,17 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.os.SystemClock
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
+import android.widget.OverScroller
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -33,6 +37,32 @@ class LyricsView(context: Context) : View(context) {
     private var lastY = 0f
     private var moved = false
 
+    // 手势惯性：VelocityTracker 采样手指速度，OverScroller 做带摩擦的惯性滑行
+    private val scroller = OverScroller(context)
+    private var velocityTracker: VelocityTracker? = null
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private val minFlingVelocity = ViewConfiguration.get(context).scaledMinimumFlingVelocity
+    private val maxFlingVelocity = ViewConfiguration.get(context).scaledMaximumFlingVelocity
+    private var browseUntil = 0L
+
+    private val flingRunnable = object : Runnable {
+        override fun run() {
+            if (dragging) return
+            if (scroller.computeScrollOffset()) {
+                scrollY = scroller.currY.toFloat().coerceIn(0f, maxScroll())
+                invalidate()
+                postOnAnimation(this)
+            }
+        }
+    }
+
+    private val browseTimeout = Runnable {
+        if (!dragging && scroller.isFinished) {
+            browseUntil = 0L
+            if (current >= 0) animateTo(current)
+        }
+    }
+
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
     }
@@ -51,7 +81,8 @@ class LyricsView(context: Context) : View(context) {
     )
 
     fun setLyrics(value: Lyrics) {
-        animator?.cancel()
+        stopMotion()
+        dragging = false
         lyrics = value
         current = if (value.lines.isEmpty()) -1 else 0
         scrollY = 0f
@@ -65,6 +96,7 @@ class LyricsView(context: Context) : View(context) {
 
     fun setLarge(value: Boolean) {
         if (large == value) return
+        stopMotion()
         large = value
         reflow()
         if (current >= 0) {
@@ -77,6 +109,7 @@ class LyricsView(context: Context) : View(context) {
     fun setStyle(scale: Float, showTranslation: Boolean) {
         val nextScale = scale.coerceIn(0.85f, 1.4f)
         if (abs(this.scale - nextScale) < 0.005f && this.showTranslation == showTranslation) return
+        stopMotion()
         this.scale = nextScale
         this.showTranslation = showTranslation
         reflow()
@@ -87,7 +120,8 @@ class LyricsView(context: Context) : View(context) {
     }
 
     fun setStatus(text: String) {
-        animator?.cancel()
+        stopMotion()
+        dragging = false
         status = text
         lyrics = Lyrics(emptyList())
         current = -1
@@ -114,22 +148,56 @@ class LyricsView(context: Context) : View(context) {
         }
         if (idx != current) {
             current = idx
-            if (blocks.isNotEmpty() && !dragging) {
-                val target = targetScroll(idx)
-                animator?.cancel()
-                animator = ValueAnimator.ofFloat(scrollY, target).apply {
-                    duration = 380L
-                    interpolator = DecelerateInterpolator()
-                    addUpdateListener {
-                        scrollY = it.animatedValue as Float
-                        invalidate()
-                    }
-                    start()
-                }
+            if (blocks.isNotEmpty() && !dragging && scroller.isFinished && SystemClock.uptimeMillis() >= browseUntil) {
+                animateTo(idx)
             } else {
                 invalidate()
             }
         }
+    }
+
+    /** 自动跟随当前行：距离越远时间略长，缓出更平滑。 */
+    private fun animateTo(index: Int) {
+        val target = targetScroll(index)
+        if (abs(target - scrollY) < 1f) {
+            scrollY = target
+            invalidate()
+            return
+        }
+        animator?.cancel()
+        cancelFling()
+        val distanceRatio = abs(target - scrollY) / max(1f, height.toFloat())
+        val animDuration = (300L + (distanceRatio * 150f).toLong()).coerceIn(300L, 520L)
+        animator = ValueAnimator.ofFloat(scrollY, target).apply {
+            duration = animDuration
+            interpolator = DecelerateInterpolator(1.5f)
+            addUpdateListener {
+                scrollY = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    private fun maxScroll(): Float = max(0f, contentHeight - height.toFloat())
+
+    private fun cancelFling() {
+        removeCallbacks(flingRunnable)
+        if (!scroller.isFinished) scroller.abortAnimation()
+    }
+
+    private fun recycleTracker() {
+        velocityTracker?.recycle()
+        velocityTracker = null
+    }
+
+    private fun stopMotion() {
+        animator?.cancel()
+        animator = null
+        cancelFling()
+        removeCallbacks(browseTimeout)
+        browseUntil = 0L
+        recycleTracker()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -142,32 +210,62 @@ class LyricsView(context: Context) : View(context) {
     }
 
     override fun onDetachedFromWindow() {
-        animator?.cancel()
-        animator = null
+        stopMotion()
         super.onDetachedFromWindow()
+    }
+
+    private fun scheduleBrowseReturn() {
+        browseUntil = SystemClock.uptimeMillis() + 3200L
+        removeCallbacks(browseTimeout)
+        postDelayed(browseTimeout, 3200L)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                animator?.cancel()
+                stopMotion()
                 dragging = true
                 moved = false
                 downY = event.y
                 lastY = event.y
+                velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
+                parent?.requestDisallowInterceptTouchEvent(true)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (abs(event.y - downY) > dp(7)) moved = true
+                velocityTracker?.addMovement(event)
+                if (!moved && abs(event.y - downY) > touchSlop) moved = true
                 val dy = lastY - event.y
                 lastY = event.y
-                scrollY = (scrollY + dy).coerceIn(0f, max(0f, contentHeight - height.toFloat()))
-                invalidate()
+                if (moved) {
+                    scrollY = (scrollY + dy).coerceIn(0f, maxScroll())
+                    invalidate()
+                }
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val wasMoved = moved
                 dragging = false
-                if (!moved && event.actionMasked == MotionEvent.ACTION_UP) {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                val vt = velocityTracker
+                var flingVy = 0f
+                if (vt != null) {
+                    vt.addMovement(event)
+                    vt.computeCurrentVelocity(1000, maxFlingVelocity.toFloat())
+                    flingVy = vt.yVelocity
+                    recycleTracker()
+                }
+                if (wasMoved) {
+                    // 抬手后按手指速度继续惯性滑行，带摩擦减速并自动停在上下边界
+                    val maxY = maxScroll().toInt()
+                    val velocity = (-flingVy).toInt().coerceIn(-maxFlingVelocity, maxFlingVelocity)
+                    if (event.actionMasked == MotionEvent.ACTION_UP && abs(flingVy) >= minFlingVelocity && maxY > 0) {
+                        cancelFling()
+                        scroller.fling(0, scrollY.toInt(), 0, velocity, 0, 0, 0, maxY, 0, 0)
+                        postOnAnimation(flingRunnable)
+                    }
+                    scheduleBrowseReturn()
+                } else if (event.actionMasked == MotionEvent.ACTION_UP) {
                     performClick()
                 }
                 return true

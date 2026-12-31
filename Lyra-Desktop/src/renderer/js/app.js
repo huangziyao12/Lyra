@@ -503,10 +503,53 @@
   // 滚轮浏览：手动滚动时暂停自动跟随，停手约 3.6 秒后平滑回到当前歌词
   let lyricBrowsing = false;
   let lyricBrowseTimer = 0;
+  // 滚轮惯性：累积目标位置并用逐帧缓动逼近，避免滚轮一格一格生硬跳动
+  let lyricScrollAnim = 0;
+  let lyricScrollTarget = 0;
+  let lyricScrollCurrent = 0;
+  let lyricScrollLastT = 0;
+
+  function stopLyricScrollInertia(resetTarget) {
+    if (lyricScrollAnim) { cancelAnimationFrame(lyricScrollAnim); lyricScrollAnim = 0; }
+    lyricScrollLastT = 0;
+    if (resetTarget) lyricScrollTarget = 0;
+  }
+
+  function addLyricScrollImpulse(box, delta) {
+    const max = Math.max(0, box.scrollHeight - box.clientHeight);
+    if (!lyricScrollAnim) {
+      // 取消可能仍在进行的自动跟随平滑滚动，从当前位置接管
+      box.scrollTop = box.scrollTop;
+      lyricScrollCurrent = box.scrollTop;
+      lyricScrollTarget = lyricScrollCurrent;
+      lyricScrollLastT = 0;
+    }
+    lyricScrollTarget = Math.max(0, Math.min(max, lyricScrollTarget + delta));
+    if (lyricScrollAnim) return;
+    const step = (ts) => {
+      if (!lyricScrollLastT) lyricScrollLastT = ts;
+      const dt = Math.min(40, Math.max(1, ts - lyricScrollLastT));
+      lyricScrollLastT = ts;
+      // 85ms 时间常数：滚轮每格位移会平滑追赶并带一点惯性拖尾
+      const k = 1 - Math.exp(-dt / 85);
+      lyricScrollCurrent += (lyricScrollTarget - lyricScrollCurrent) * k;
+      if (Math.abs(lyricScrollTarget - lyricScrollCurrent) < 0.35) {
+        lyricScrollCurrent = lyricScrollTarget;
+        box.scrollTop = lyricScrollCurrent;
+        lyricScrollAnim = 0;
+        lyricScrollLastT = 0;
+        return;
+      }
+      box.scrollTop = lyricScrollCurrent;
+      lyricScrollAnim = requestAnimationFrame(step);
+    };
+    lyricScrollAnim = requestAnimationFrame(step);
+  }
 
   function stopLyricBrowsing() {
     if (lyricBrowseTimer) { clearTimeout(lyricBrowseTimer); lyricBrowseTimer = 0; }
     lyricBrowsing = false;
+    stopLyricScrollInertia(true);
     const wrap = $('#ovLyrics');
     if (wrap) wrap.classList.remove('browsing');
   }
@@ -569,6 +612,7 @@
     if (!active) return;
     const top = Math.max(0, Math.round(active.offsetTop + active.offsetHeight / 2 - box.clientHeight / 2));
     if (Math.abs(box.scrollTop - top) < 2) return;
+    stopLyricScrollInertia(true);
     box.scrollTo({ top, behavior: behavior || 'smooth' });
   }
 
@@ -1201,10 +1245,15 @@
     });
     // 歌词滚轮浏览：手动滚动时暂停自动跟随，停手后回到当前歌词
     const lyricsBox = $('#lyricsScroll');
-    lyricsBox.addEventListener('wheel', () => {
+    lyricsBox.addEventListener('wheel', (e) => {
       if (!lyricsBox.querySelector('.lyric-line')) return;
+      e.preventDefault();
       startLyricBrowsing();
-    }, { passive: true });
+      let dy = e.deltaY;
+      if (e.deltaMode === 1) dy *= 36;
+      else if (e.deltaMode === 2) dy *= lyricsBox.clientHeight;
+      addLyricScrollImpulse(lyricsBox, dy);
+    }, { passive: false });
     // 歌词点击跳转
     lyricsBox.addEventListener('click', (e) => {
       const line = e.target.closest('.lyric-line');
