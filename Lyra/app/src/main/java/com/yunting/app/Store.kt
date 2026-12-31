@@ -41,7 +41,7 @@ object Store {
     var updateSource: String
         get() = prefs.getString("update_source", "auto").orEmpty().ifBlank { "auto" }
         set(value) {
-            prefs.edit().putString("update_source", value).apply()
+            prefs.edit().putString("update_source", value).commit()
         }
 
     var haptics: Boolean

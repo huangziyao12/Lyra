@@ -71,10 +71,13 @@ object UpdateChecker {
     private const val CHUNK_STALL_MS = 6_000
 
     private val worker = Executors.newSingleThreadExecutor()
+    private val checkPool = Executors.newCachedThreadPool()
     private val pool = Executors.newCachedThreadPool()
     private val main = Handler(Looper.getMainLooper())
 
     @Volatile private var checking = false
+    @Volatile private var activeMode: String? = null
+    private val checkGen = AtomicInteger(0)
     @Volatile private var lastCheckAt = 0L
     private var pendingInstall: File? = null
     private var settingsOpened = false
@@ -111,17 +114,36 @@ object UpdateChecker {
 
     /* ------------------------------ 检查更新 ------------------------------ */
 
+    /** 更新下载源切换后调用：作废上一轮还在跑的检查（例如自动检查正在请求 GitHub），确保下一次严格按新渠道检查。 */
+    fun onSourceChanged() {
+        checkGen.incrementAndGet()
+        checking = false
+        activeMode = null
+        lastCheckAt = 0L
+    }
+
     fun check(activity: Activity, manual: Boolean = false) {
+        val mode = Store.updateSource
         if (checking) {
-            if (manual) toast(activity, "正在检查更新…")
-            return
+            if (!manual) return
+            if (mode == activeMode) {
+                toast(activity, "正在检查更新…")
+                return
+            }
+            // 渠道已切换：作废旧渠道的检查（旧线程结果会被 gen 丢弃），立即按新渠道重新开始
+            checkGen.incrementAndGet()
+            checking = false
         }
         if (!manual && System.currentTimeMillis() - lastCheckAt < 10 * 60_000L) return
         checking = true
-        worker.execute {
-            val result = runCatching { findUpdate(activity) }
+        activeMode = mode
+        val gen = checkGen.incrementAndGet()
+        checkPool.execute {
+            val result = runCatching { findUpdate(activity, mode) }
             main.post {
+                if (gen != checkGen.get()) return@post
                 checking = false
+                activeMode = null
                 lastCheckAt = System.currentTimeMillis()
                 if (activity.isFinishing) return@post
                 result.onSuccess { info ->
@@ -135,9 +157,9 @@ object UpdateChecker {
     }
 
     /** 所有检查地址并发请求，先到先得，短暂收尾取最高版本；蓝奏云作为可选/兜底来源。 */
-    private fun findUpdate(context: Context): UpdateInfo? {
+    private fun findUpdate(context: Context, mode: String): UpdateInfo? {
         val current = currentVersion(context)
-        val mode = Store.updateSource
+        // 强制蓝奏云：只走桌面浏览器链路解析蓝奏云分享目录，绝不请求 GitHub API / 镜像 / Release 清单
         if (mode == "lanzou") return findLanzouUpdate(current)
 
         val urls = LinkedHashSet<String>()
@@ -345,6 +367,7 @@ object UpdateChecker {
             .joinToString("\n")
         val msg = buildString {
             append("当前 v").append(currentVersion(activity)).append("  →  最新 v").append(info.version)
+            append("\n来源：").append(if (info.lanzou) "蓝奏云分享目录（桌面浏览器链路）" else "GitHub Releases")
             if (sizeText.isNotBlank()) append("\n").append(sizeText)
             if (notes.isNotBlank()) append("\n\n").append(notes)
         }

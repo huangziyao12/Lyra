@@ -143,9 +143,17 @@ object LanzouUpdater {
                 "pwd" to PASSWORD,
             )
             val resp = post(session, api, form, referer = share.url)
-            if (resp.code !in 200..299) break
-            val json = runCatching { JSONObject(resp.text) }.getOrNull() ?: break
-            if (json.optInt("zt") != 1) break
+            if (resp.code !in 200..299) {
+                if (pg == 1) error("蓝奏云目录接口 HTTP ${resp.code}")
+                break
+            }
+            val json = runCatching { JSONObject(resp.text) }.getOrNull()
+                ?: if (pg == 1) error("蓝奏云目录接口返回异常") else break
+            if (json.optInt("zt") != 1) {
+                val info = json.optString("info").ifBlank { json.optString("inf") }
+                if (pg == 1) error("蓝奏云目录获取失败：${info.ifBlank { "zt=${json.optInt("zt")}" }}")
+                break
+            }
             val arr = json.optJSONArray("text") ?: break
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
@@ -222,6 +230,7 @@ object LanzouUpdater {
                     }
                 }
                 if (pos < 10_000L) error("蓝奏云返回内容异常")
+                if (knownTotal > 0 && pos != knownTotal) error("蓝奏云下载不完整（$pos/$knownTotal）")
                 // 校验 APK 魔数 PK
                 val head = ByteArray(4)
                 part.inputStream().use { it.read(head) }

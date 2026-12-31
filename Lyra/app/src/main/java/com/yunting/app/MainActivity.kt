@@ -1560,6 +1560,7 @@ class MainActivity : Activity(), PlayerController.Listener {
                     ),
                 ) { which ->
                     Store.updateSource = modes.getOrElse(which) { "auto" }
+                    UpdateChecker.onSourceChanged()
                     sourceValue.text = updateSourceLabel(Store.updateSource)
                     Haptics.tap()
                     UI.toast(this@MainActivity, "更新下载源：${sourceValue.text}")
