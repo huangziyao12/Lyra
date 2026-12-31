@@ -183,12 +183,12 @@ function registerGlobalShortcuts() {
   const status = { enabled, registered: [], failed: [] };
   if (enabled) {
     const defs = [
-      { accel: 'CommandOrControl+Alt+P', label: '播放 / 暂停', run: () => sendToRenderer('media-key', 'playpause') },
+      { accel: 'CommandOrControl+Shift+Alt+P', label: '播放 / 暂停', run: () => sendToRenderer('media-key', 'playpause') },
       { accel: 'CommandOrControl+Alt+Left', label: '上一首', run: () => sendToRenderer('media-key', 'prev') },
       { accel: 'CommandOrControl+Alt+Right', label: '下一首', run: () => sendToRenderer('media-key', 'next') },
       { accel: 'CommandOrControl+Alt+Up', label: '音量 +', run: () => sendToRenderer('media-key', 'volumeup') },
       { accel: 'CommandOrControl+Alt+Down', label: '音量 -', run: () => sendToRenderer('media-key', 'volumedown') },
-      { accel: 'CommandOrControl+Alt+L', label: '显示 / 隐藏桌面歌词', run: () => lyrics.setEnabled(!lyrics.state().enabled) },
+      { accel: 'CommandOrControl+Shift+Alt+L', label: '显示 / 隐藏桌面歌词', run: () => lyrics.setEnabled(!lyrics.state().enabled) },
       {
         accel: 'CommandOrControl+Alt+K',
         label: '锁定 / 解锁桌面歌词',

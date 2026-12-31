@@ -926,7 +926,7 @@ window.Views = (() => {
               <div class="setting-head-text"><h3>桌面歌词</h3><p>独立透明置顶浮窗，实时同步当前歌词与翻译，可拖动到任意位置</p></div>
             </div>
             <div class="setting-row">
-              <div><div class="setting-label">显示桌面歌词</div><div class="setting-desc">开启后在桌面悬浮显示歌词；快捷键 Ctrl+Alt+L 可随时开关</div></div>
+              <div><div class="setting-label">显示桌面歌词</div><div class="setting-desc">开启后在桌面悬浮显示歌词；快捷键 Ctrl+Alt+Shift+L 可随时开关</div></div>
               <button class="switch ${lyrEnabled ? 'on' : ''}" id="lyrEnabled" role="switch" aria-checked="${lyrEnabled}" aria-label="显示桌面歌词"></button>
             </div>
             <div class="setting-row">
@@ -1013,12 +1013,12 @@ window.Views = (() => {
               </div>
               <div class="shortcut-panel">
                 <h4>系统全局快捷键</h4>
-                ${kbdRow(['Ctrl', 'Alt', 'P'], '播放 / 暂停')}
+                ${kbdRow(['Ctrl', 'Alt', 'Shift', 'P'], '播放 / 暂停')}
                 ${kbdRow(['Ctrl', 'Alt', '←'], '上一首')}
                 ${kbdRow(['Ctrl', 'Alt', '→'], '下一首')}
                 ${kbdRow(['Ctrl', 'Alt', '↑'], '音量 +')}
                 ${kbdRow(['Ctrl', 'Alt', '↓'], '音量 -')}
-                ${kbdRow(['Ctrl', 'Alt', 'L'], '显示 / 隐藏桌面歌词')}
+                ${kbdRow(['Ctrl', 'Alt', 'Shift', 'L'], '显示 / 隐藏桌面歌词')}
                 ${kbdRow(['Ctrl', 'Alt', 'K'], '锁定 / 解锁桌面歌词')}
                 ${kbdRow(['媒体键'], '键盘上的 播放 / 上一首 / 下一首')}
               </div>
