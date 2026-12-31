@@ -638,18 +638,44 @@ function install() {
     setState({ status: 'error', error: '安装包不存在，请重新下载' });
     return { ok: false, error: '安装包不存在' };
   }
-  setState({ status: 'installing', error: '' });
   if (process.env.LYRA_UPDATE_INSTALL_DRYRUN) {
     setState({ status: 'downloaded' });
     return { ok: true, dryRun: true, file };
   }
+  // 更新前必须关闭原程序：先让用户确认退出 Lyra，再由后台脚本等待本进程完全退出后才拉起安装包
+  let choice = 1;
+  try {
+    const { dialog } = require('electron');
+    choice = dialog.showMessageBoxSync({
+      type: 'warning',
+      title: '更新 Lyra',
+      message: '更新前需要先关闭当前 Lyra 程序',
+      detail: '安装新版本前必须先退出正在运行的 Lyra（包括右下角托盘图标）。\n\n点击「退出并安装」后，Lyra 会自动保存设置并完全退出，待进程结束后启动安装程序；点击「取消」则保持当前版本继续使用。',
+      buttons: ['退出并安装', '取消'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    });
+  } catch (_) { choice = 1; }
+  if (choice !== 0) {
+    return { ok: false, cancelled: true, error: '已取消更新：请先关闭 Lyra 后再安装' };
+  }
   try {
     const { spawn } = require('child_process');
-    // NSIS 安装包：直接拉起安装向导，随后退出当前程序避免文件占用
-    const child = spawn(file, [], { detached: true, stdio: 'ignore' });
+    const pid = process.pid;
+    const target = String(file).replace(/'/g, "''");
+    // 经 PowerShell 隐藏等待本进程退出后再启动安装包，避免旧进程占用文件导致安装器卡住
+    const script = `Wait-Process -Id ${pid} -Timeout 60 -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 700; Start-Process -FilePath '${target}'`;
+    const encoded = Buffer.from(script, 'utf16le').toString('base64');
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded], {
+      detached: true, stdio: 'ignore', windowsHide: true,
+    });
     child.unref();
-    setTimeout(() => { try { app.quit(); } catch (_) {} }, 900);
-    return { ok: true, file };
+    setState({ status: 'installing', error: '' });
+    setTimeout(() => { try { app.quit(); } catch (_) {} }, 300);
+    const forceTimer = setTimeout(() => { try { app.exit(0); } catch (_) {} }, 4000);
+    if (forceTimer.unref) forceTimer.unref();
+    return { ok: true, file, willClose: true };
   } catch (e) {
     setState({ status: 'error', error: '无法启动安装包：' + e.message });
     return { ok: false, error: e.message };

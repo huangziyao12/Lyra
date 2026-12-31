@@ -648,7 +648,7 @@
         return `正在下载 v${ver} … ${pct}%${p.mirrorName ? ' · ' + p.mirrorName : ''}`;
       }
       case 'downloaded': return `新版本 v${ver} 已下载并通过校验，等待安装`;
-      case 'installing': return '正在启动安装程序…';
+      case 'installing': return '正在关闭 Lyra 并启动安装程序…';
       case 'error': return st.error || '检查更新失败';
       case 'idle': return `当前版本 v${st.currentVersion || ''}，点击右侧检查更新`;
       default: return '尚未检查';
@@ -709,7 +709,7 @@
         btn.disabled = true; btn.textContent = '正在下载…';
       } else if (st.status === 'downloaded') {
         html += `<div class="upd-progress"><div class="upd-bar"><i style="width:100%"></i></div><div class="upd-meta"><span>${esc(p.mirrorName ? '下载源：' + p.mirrorName : '下载完成')} · SHA256 已校验</span><span>100%</span></div></div>`;
-        btn.disabled = false; btn.textContent = '立即安装并重启';
+        btn.disabled = false; btn.textContent = '关闭 Lyra 并安装';
       } else if (st.status === 'installing') {
         btn.disabled = true; btn.textContent = '正在启动安装程序…';
       } else if (st.status === 'error') {
@@ -779,8 +779,8 @@
         lyra.invoke('update:download').catch(() => {});
       } else if (cur.status === 'downloaded') {
         const res = await lyra.invoke('update:install').catch((e) => ({ ok: false, error: e.message }));
-        if (res && res.ok) toast('正在启动安装程序…', 'ok', 1800);
-        else toast((res && res.error) || '无法启动安装程序', 'err');
+        if (res && res.ok) toast('正在关闭 Lyra 并启动安装程序…', 'ok', 1800);
+        else if (!res || !res.cancelled) toast((res && res.error) || '无法启动安装程序', 'err');
       }
     };
     refreshUpdateModal();
