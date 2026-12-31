@@ -1,0 +1,161 @@
+/* 桌面歌词浮窗样式 */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  font-family: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  color: #fff;
+  user-select: none;
+  -webkit-user-select: none;
+}
+body { padding: 8px; }
+.dl-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 12px 20px 12px;
+  border-radius: 20px;
+  background: rgba(14, 14, 20, calc(0.72 * var(--dl-opacity, 0.92)));
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(18px) saturate(130%);
+  -webkit-backdrop-filter: blur(18px) saturate(130%);
+  overflow: hidden;
+  -webkit-app-region: drag;
+  cursor: move;
+  transition: border-color .2s, background .2s;
+}
+.dl-sheen {
+  position: absolute;
+  left: 0; right: 0; top: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, rgba(236, 65, 65, 0.85), rgba(255, 190, 170, 0.55), transparent);
+  opacity: .85;
+  pointer-events: none;
+}
+.dl-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 20px;
+  flex: none;
+}
+.dl-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.62);
+  letter-spacing: .2px;
+}
+.dl-dot {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: #ff5a5a;
+  box-shadow: 0 0 8px rgba(255, 90, 90, 0.9);
+  flex: none;
+  transition: opacity .25s, background .25s, box-shadow .25s;
+}
+body.paused .dl-dot { background: rgba(255, 255, 255, 0.35); box-shadow: none; }
+body.empty .dl-dot { background: rgba(255, 255, 255, 0.25); box-shadow: none; }
+.dl-title, .dl-artist {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dl-title { max-width: 220px; color: rgba(255, 255, 255, 0.78); font-weight: 600; }
+.dl-artist { max-width: 170px; }
+.dl-sep { opacity: .45; flex: none; }
+.dl-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  -webkit-app-region: no-drag;
+  opacity: 0;
+  transition: opacity .18s;
+}
+.dl-card:hover .dl-tools { opacity: 1; }
+.dl-btn {
+  width: 24px; height: 24px;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.68);
+  cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.dl-btn:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
+.dl-btn.on { color: #ff8a80; background: rgba(236, 65, 65, 0.2); }
+.dl-btn svg { width: 13px; height: 13px; }
+.dl-lines {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  flex: 1;
+  min-height: 0;
+  text-align: center;
+  pointer-events: none;
+}
+.dl-main {
+  max-width: 100%;
+  font-weight: 800;
+  font-size: 26px;
+  line-height: 1.28;
+  color: #ffffff;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.55), 0 0 22px rgba(236, 65, 65, 0.28);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  word-break: break-word;
+  transition: opacity .2s;
+}
+.dl-sub {
+  font-size: 14px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.72);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.45);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow: hidden;
+}
+.dl-sub:empty { display: none; }
+.dl-next {
+  height: 16px;
+  flex: none;
+  text-align: center;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.4);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.dl-next:empty { visibility: hidden; }
+body.empty .dl-main { color: rgba(255, 255, 255, 0.82); font-weight: 700; }
+
+/* 字号档位 */
+html[data-size="sm"] .dl-main { font-size: 20px; }
+html[data-size="sm"] .dl-sub { font-size: 12px; }
+html[data-size="lg"] .dl-main { font-size: 32px; }
+html[data-size="lg"] .dl-sub { font-size: 17px; }
+html[data-size="lg"] .dl-top { font-size: 12px; }
+
+/* 锁定状态：隐藏工具按钮，无交互 */
+.dl-card.locked { cursor: default; border-color: rgba(255, 255, 255, 0.07); }
+.dl-card.locked .dl-tools { display: none; }
+.dl-card.locked .dl-sheen { opacity: .45; }

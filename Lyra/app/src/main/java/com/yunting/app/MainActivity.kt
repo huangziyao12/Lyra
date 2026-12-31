@@ -1300,9 +1300,15 @@ class MainActivity : Activity(), PlayerController.Listener {
 
     private fun settingsCard(): View {
         val card = UI.column(this).apply {
-            background = UI.round(C.SURFACE, 16)
-            elevation = UI.dp(1).toFloat()
+            background = UI.round(C.SURFACE, 24)
+            elevation = UI.dp(1.5f).toFloat()
+            setPadding(0, UI.dp(8), 0, UI.dp(8))
         }
+        fun groupLabel(title: String): View = UI.text(this@MainActivity, "●  $title", 11f, C.RED, true).apply {
+            setPadding(UI.dp(18), UI.dp(14), UI.dp(16), UI.dp(4))
+            letterSpacing = 0.04f
+        }
+        card.addView(groupLabel("播放与音质"))
         val qualityRow = UI.row(this).apply {
             setPadding(UI.dp(16), UI.dp(14), UI.dp(14), UI.dp(14))
             background = UI.rippleBg(Color.TRANSPARENT, 12, 0x10111111)
@@ -1375,8 +1381,8 @@ class MainActivity : Activity(), PlayerController.Listener {
         hifiRow.addView(hifiValue)
         hifiRow.addView(UI.icon(this, Icon.ARROW, C.FAINT, 16))
         card.addView(hifiRow)
-        card.addView(UI.divider(this, 16))
 
+        card.addView(groupLabel("更新与安装"))
         val versionName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
         }.getOrDefault("")
@@ -1497,8 +1503,8 @@ class MainActivity : Activity(), PlayerController.Listener {
         installRow.addView(installValue)
         installRow.addView(UI.icon(this, Icon.ARROW, C.FAINT, 16))
         card.addView(installRow)
-        card.addView(UI.divider(this, 16))
 
+        card.addView(groupLabel("交互与音效"))
         val hapticRow = UI.row(this).apply {
             setPadding(UI.dp(16), UI.dp(14), UI.dp(14), UI.dp(14))
             background = UI.rippleBg(Color.TRANSPARENT, 12, 0x10111111)
@@ -1593,7 +1599,8 @@ class MainActivity : Activity(), PlayerController.Listener {
         effectRow.addView(effectValue)
         effectRow.addView(UI.icon(this, Icon.ARROW, C.FAINT, 16))
         card.addView(effectRow)
-        card.addView(UI.divider(this, 16))
+
+        card.addView(groupLabel("通知与显示"))
         val notifRow = UI.row(this).apply {
             setPadding(UI.dp(16), UI.dp(12), UI.dp(14), UI.dp(12))
             background = UI.rippleBg(Color.TRANSPARENT, 12, 0x10111111)
@@ -1644,7 +1651,8 @@ class MainActivity : Activity(), PlayerController.Listener {
         })
         notificationRow.addView(notificationSwitch)
         card.addView(notificationRow)
-        card.addView(UI.divider(this, 16))
+
+        card.addView(groupLabel("存储与外观"))
         val cacheValue = UI.text(this, CacheStore.formatSize(CacheStore.sizeBytes()), 12f, C.MUTED)
         val cacheRow = UI.row(this).apply {
             setPadding(UI.dp(16), UI.dp(12), UI.dp(14), UI.dp(12))

@@ -21,7 +21,7 @@ contextBridge.exposeInMainWorld('lyra', {
   api,
   invoke: (channel, ...args) => ipcRenderer.invoke(channel, ...args),
   on: (channel, cb) => {
-    const allowed = ['downloads:update', 'media-key', 'win:maximized', 'update:state'];
+    const allowed = ['downloads:update', 'media-key', 'win:maximized', 'update:state', 'lyrics:changed', 'lyrics:state'];
     if (!allowed.includes(channel)) return () => {};
     const listener = (_e, payload) => cb(payload);
     ipcRenderer.on(channel, listener);

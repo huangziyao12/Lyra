@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lyra 桌面歌词</title>
+  <link rel="stylesheet" href="css/lyrics.css" />
+</head>
+<body>
+  <div class="dl-card" id="card">
+    <div class="dl-sheen" aria-hidden="true"></div>
+    <div class="dl-top">
+      <div class="dl-meta">
+        <span class="dl-dot" id="dot"></span>
+        <span class="dl-title" id="title">Lyra 桌面歌词</span>
+        <span class="dl-sep">·</span>
+        <span class="dl-artist" id="artist"></span>
+      </div>
+      <div class="dl-tools">
+        <button class="dl-btn" id="btnLock" title="锁定歌词（鼠标穿透，Ctrl+Alt+K 解锁）">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        </button>
+        <button class="dl-btn" id="btnClose" title="关闭桌面歌词（Ctrl+Alt+L 可重新开启）">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="dl-lines">
+      <div class="dl-main" id="main">播放一首歌，歌词会同步显示在这里</div>
+      <div class="dl-sub" id="translation"></div>
+    </div>
+    <div class="dl-next" id="next"></div>
+  </div>
+  <script src="js/lyrics.js"></script>
+</body>
+</html>

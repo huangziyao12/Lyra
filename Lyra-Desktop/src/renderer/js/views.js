@@ -857,81 +857,205 @@ window.Views = (() => {
   async function settings(el, _params, token) {
     const info = await lyra.invoke('app:info');
     if (token !== App.token) return;
+    const sc = await lyra.invoke('shortcuts:status').catch(() => null);
+    if (token !== App.token) return;
     const s = App.state.store.settings;
     const theme = s.theme || 'dark';
+    const lyrEnabled = s.desktopLyrics !== false;
+    const lyrLocked = !!s.desktopLyricsLocked;
+    const lyrFont = s.desktopLyricsFontSize || 'md';
+    const lyrOpacity = typeof s.desktopLyricsOpacity === 'number' ? s.desktopLyricsOpacity : 0.92;
+    const scEnabled = sc ? sc.enabled !== false : s.globalShortcuts !== false;
+
+    const scStatusText = (st) => {
+      if (!st) return '正在读取快捷键状态…';
+      if (st.enabled === false) return '全局快捷键已关闭，媒体键与应用内快捷键仍可用';
+      const ok = (st.registered || []).length;
+      const bad = st.failed || [];
+      if (bad.length) return `已生效 ${ok} 项；被其他程序占用 ${bad.length} 项：${bad.map((x) => x.label || x.accelerator).join('、')}`;
+      return `全局快捷键已全部生效（${ok} 项）`;
+    };
+
+    const kbdRow = (keys, desc) => `<div class="shortcut-row"><span>${esc(desc)}</span><span class="keys">${keys.map((k) => `<kbd>${esc(k)}</kbd>`).join('')}</span></div>`;
+
     el.innerHTML = `
-      <header class="page-head"><div><h1 class="page-title">设置</h1><p class="page-sub">音质、外观与下载偏好</p></div></header>
-      <div class="settings-grid">
-        <div class="setting-card wide">
-          <h3>${icon('note')}默认播放与下载音质</h3>
-          <div class="quality-grid" id="qualityGrid">
-            ${QUALITIES.map((q) => `<button class="q-item ${q.key === s.quality ? 'active' : ''}" data-q="${q.key}"><div class="q-name">${q.label}${q.vip ? '<span class="q-vip">VIP</span>' : ''}</div><div class="q-detail">${q.detail}</div></button>`).join('')}
-          </div>
-          <p class="form-hint" style="margin:12px 0 0">高音质歌曲需要对应会员权益；若当前音质不可用，会自动按 无损 → 极高 → 较高 → 标准 的链路降级。切换后正在播放的歌曲会立即以新音质重新加载。</p>
+      <header class="page-head settings-page-head">
+        <div>
+          <h1 class="page-title">设置</h1>
+          <p class="page-sub">音质、外观、桌面歌词与快捷键</p>
         </div>
-        <div class="setting-card">
-          <h3>${icon('sun')}外观主题</h3>
-          <div class="theme-cards" id="themeCards">
-            <button class="theme-card ${theme === 'dark' ? 'active' : ''}" data-theme="dark"><div class="theme-swatch dark"></div>深色</button>
-            <button class="theme-card ${theme === 'light' ? 'active' : ''}" data-theme="light"><div class="theme-swatch light"></div>浅色</button>
-            <button class="theme-card ${theme === 'system' ? 'active' : ''}" data-theme="system"><div class="theme-swatch system"></div>跟随系统</button>
-          </div>
-        </div>
-        <div class="setting-card">
-          <h3>${icon('folder')}下载</h3>
-          <div class="setting-row">
-            <div><div class="setting-label">下载目录</div><div class="setting-desc" style="word-break:break-all">${esc(info.downloadDir)}</div></div>
-            <div style="display:flex;gap:6px;flex: none">
-              <button class="btn btn-sm" id="setChooseDir">更改</button>
-              <button class="btn btn-sm" id="setOpenDir">${icon('folder')}打开</button>
+        <div class="settings-hero-badge">${icon('logo')}<span>Lyra Desktop</span><b>v${esc(info.version)}</b></div>
+      </header>
+      <div class="settings-shell">
+        <nav class="settings-nav" aria-label="设置分区">
+          <button class="settings-nav-item active" data-target="sec-quality">${icon('note')}<span>音质</span></button>
+          <button class="settings-nav-item" data-target="sec-appearance">${icon('sun')}<span>外观主题</span></button>
+          <button class="settings-nav-item" data-target="sec-lyrics">${icon('lyrics')}<span>桌面歌词</span></button>
+          <button class="settings-nav-item" data-target="sec-download">${icon('folder')}<span>下载</span></button>
+          <button class="settings-nav-item" data-target="sec-update">${icon('sync')}<span>更新</span></button>
+          <button class="settings-nav-item" data-target="sec-shortcuts">${icon('settings')}<span>快捷键</span></button>
+          <button class="settings-nav-item" data-target="sec-about">${icon('logo')}<span>关于</span></button>
+        </nav>
+        <div class="settings-main">
+          <section class="setting-card" id="sec-quality">
+            <div class="setting-head">
+              <span class="setting-icon">${icon('note')}</span>
+              <div class="setting-head-text"><h3>默认播放与下载音质</h3><p>切换歌曲与下载时优先使用的音质档位</p></div>
             </div>
-          </div>
-          <div class="setting-row">
-            <div><div class="setting-label">已下载歌曲优先播放</div><div class="setting-desc">播放时优先使用本地已下载的最高音质文件，省流且更稳定</div></div>
-            <span class="tag tag-local">已开启</span>
-          </div>
-        </div>
-        <div class="setting-card">
-          <h3>${icon('sync')}更新与下载加速</h3>
-          <div class="setting-row">
-            <div><div class="setting-label">自动检查更新</div><div class="setting-desc">启动 6 秒后检查 GitHub 最新版本，6 小时内不重复检查</div></div>
-            <button class="ghost-btn" id="updAuto">已开启</button>
-          </div>
-          <div class="setting-row">
-            <div><div class="setting-label">镜像自动加速</div><div class="setting-desc">并发测速 gh-proxy / ghproxy.net 等镜像并自动选最快的源，失败自动切换、断点续传</div></div>
-            <button class="ghost-btn" id="updMirror">已开启</button>
-          </div>
-        </div>
-        <div class="setting-card wide">
-          <h3>${icon('settings')}快捷键</h3>
-          <div class="kbd-list">
-            <span><b>空格</b>播放 / 暂停</span>
-            <span><b>← / →</b>后退 / 快进 5 秒</span>
-            <span><b>↑ / ↓</b>音量加减</span>
-            <span><b>Ctrl K</b>聚焦搜索</span>
-            <span><b>Ctrl ←/→</b>上一首 / 下一首</span>
-            <span><b>Esc</b>收起播放页 / 关闭弹窗</span>
-            <span><b>媒体键</b>键盘上的 播放 / 上一首 / 下一首</span>
-          </div>
-        </div>
-        <div class="setting-card wide">
-          <h3>${icon('logo')}关于 Lyra</h3>
-          <div class="about-lines">
-            <div class="about-cell"><span>版本</span><b>Lyra Desktop ${esc(info.version)}</b></div>
-            <div class="about-cell"><span>运行环境</span><b>Electron ${esc(info.electron)}</b></div>
-            <div class="about-cell"><span>内核</span><b>Chromium ${esc(info.chrome)}</b></div>
-            <div class="about-cell"><span>Node.js</span><b>${esc(info.node)}</b></div>
-          </div>
-          <div class="update-box">
-            <div class="update-info">
-              <div class="setting-label">在线更新</div>
-              <div class="setting-desc" id="updateStatus">尚未检查更新</div>
+            <div class="quality-grid" id="qualityGrid">
+              ${QUALITIES.map((q) => `<button class="q-item ${q.key === s.quality ? 'active' : ''}" data-q="${q.key}"><div class="q-name">${q.label}${q.vip ? '<span class="q-vip">VIP</span>' : ''}</div><div class="q-detail">${q.detail}</div></button>`).join('')}
             </div>
-            <button class="btn btn-sm btn-primary" id="setCheckUpdate" style="flex:none">${icon('sync')}检查更新</button>
-          </div>
-          <p class="form-hint" style="margin:14px 0 0">Lyra 是网易云音乐的第三方非官方桌面客户端，由 Android 版 2.6.6 迁移优化而来，仅供个人学习与试听使用，歌曲版权归网易云音乐及版权方所有。使用非官方接口，若官方接口调整导致部分功能失效属正常现象。</p>
+            <p class="form-hint" style="margin:14px 0 0">高音质歌曲需要对应会员权益；若当前音质不可用，会自动按 无损 → 极高 → 较高 → 标准 的链路降级。切换后正在播放的歌曲会立即以新音质重新加载。</p>
+          </section>
+
+          <section class="setting-card" id="sec-appearance">
+            <div class="setting-head">
+              <span class="setting-icon">${icon('sun')}</span>
+              <div class="setting-head-text"><h3>外观主题</h3><p>选择 Lyra 的界面配色，跟随系统会随 Windows 深浅色自动切换</p></div>
+            </div>
+            <div class="theme-cards" id="themeCards">
+              <button class="theme-card ${theme === 'dark' ? 'active' : ''}" data-theme="dark"><div class="theme-swatch dark"></div><span>深色</span></button>
+              <button class="theme-card ${theme === 'light' ? 'active' : ''}" data-theme="light"><div class="theme-swatch light"></div><span>浅色</span></button>
+              <button class="theme-card ${theme === 'system' ? 'active' : ''}" data-theme="system"><div class="theme-swatch system"></div><span>跟随系统</span></button>
+            </div>
+          </section>
+
+          <section class="setting-card" id="sec-lyrics">
+            <div class="setting-head">
+              <span class="setting-icon">${icon('lyrics')}</span>
+              <div class="setting-head-text"><h3>桌面歌词</h3><p>独立透明置顶浮窗，实时同步当前歌词与翻译，可拖动到任意位置</p></div>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">显示桌面歌词</div><div class="setting-desc">开启后在桌面悬浮显示歌词；快捷键 Ctrl+Alt+L 可随时开关</div></div>
+              <button class="switch ${lyrEnabled ? 'on' : ''}" id="lyrEnabled" role="switch" aria-checked="${lyrEnabled}" aria-label="显示桌面歌词"></button>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">锁定歌词（鼠标穿透）</div><div class="setting-desc">锁定后鼠标可直接穿过歌词窗，无法误拖动；按 Ctrl+Alt+K 解锁</div></div>
+              <button class="switch ${lyrLocked ? 'on' : ''}" id="lyrLock" role="switch" aria-checked="${lyrLocked}" aria-label="锁定桌面歌词"></button>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">歌词字号</div><div class="setting-desc">当前行歌词的显示大小，翻译与下一句会随比例缩放</div></div>
+              <div class="seg" id="lyrSize">
+                <button data-lyr-size="sm" class="${lyrFont === 'sm' ? 'active' : ''}">小</button>
+                <button data-lyr-size="md" class="${lyrFont === 'md' ? 'active' : ''}">标准</button>
+                <button data-lyr-size="lg" class="${lyrFont === 'lg' ? 'active' : ''}">大</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">背景不透明度</div><div class="setting-desc">调整歌词浮窗的玻璃背景深浅，文字始终保持清晰</div></div>
+              <div class="range-wrap">
+                <input class="range" type="range" id="lyrOpacity" min="35" max="100" step="1" value="${Math.round(lyrOpacity * 100)}" aria-label="桌面歌词背景不透明度" />
+                <span class="range-val" id="lyrOpacityVal">${Math.round(lyrOpacity * 100)}%</span>
+              </div>
+            </div>
+            <div class="lyrics-tip-row">
+              <span class="lyrics-tip">${icon('check')}拖动歌词任意位置可移动；双击歌词窗可快速锁定；窗口位置会自动记住。</span>
+              <button class="ghost-btn" id="lyrReset">重置位置</button>
+            </div>
+          </section>
+
+          <section class="setting-card" id="sec-download">
+            <div class="setting-head">
+              <span class="setting-icon">${icon('folder')}</span>
+              <div class="setting-head-text"><h3>下载</h3><p>下载目录与本地优先播放策略</p></div>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">下载目录</div><div class="setting-desc" style="word-break:break-all">${esc(info.downloadDir)}</div></div>
+              <div style="display:flex;gap:6px;flex: none">
+                <button class="btn btn-sm" id="setChooseDir">更改</button>
+                <button class="btn btn-sm" id="setOpenDir">${icon('folder')}打开</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">已下载歌曲优先播放</div><div class="setting-desc">播放时优先使用本地已下载的最高音质文件，省流且更稳定</div></div>
+              <span class="tag tag-local">已开启</span>
+            </div>
+          </section>
+
+          <section class="setting-card" id="sec-update">
+            <div class="setting-head">
+              <span class="setting-icon">${icon('sync')}</span>
+              <div class="setting-head-text"><h3>更新与下载加速</h3><p>自动检查 GitHub 最新版本，镜像并发测速并自动选择最快线路</p></div>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">自动检查更新</div><div class="setting-desc">启动 6 秒后检查 GitHub 最新版本，6 小时内不重复检查</div></div>
+              <button class="switch ${s.autoCheckUpdate !== false ? 'on' : ''}" id="updAuto" role="switch" aria-checked="${s.autoCheckUpdate !== false}" aria-label="自动检查更新"></button>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">镜像自动加速</div><div class="setting-desc">并发测速 gh-proxy / ghproxy.net 等镜像并自动选最快的源，失败自动切换、断点续传</div></div>
+              <button class="switch ${s.updateMirror !== false ? 'on' : ''}" id="updMirror" role="switch" aria-checked="${s.updateMirror !== false}" aria-label="镜像自动加速"></button>
+            </div>
+          </section>
+
+          <section class="setting-card" id="sec-shortcuts">
+            <div class="setting-head">
+              <span class="setting-icon">${icon('settings')}</span>
+              <div class="setting-head-text"><h3>快捷键</h3><p>应用内快捷键随时可用；开启全局快捷键后，Lyra 在后台也能响应</p></div>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">启用全局快捷键</div><div class="setting-desc">在任意窗口下响应播放控制与桌面歌词开关；若某组按键被其他程序占用会自动提示</div></div>
+              <button class="switch ${scEnabled ? 'on' : ''}" id="scGlobal" role="switch" aria-checked="${scEnabled}" aria-label="启用全局快捷键"></button>
+            </div>
+            <div class="sc-status ${sc && sc.enabled !== false && sc.failed && sc.failed.length ? 'warn' : ''}" id="scStatus">${esc(scStatusText(sc))}</div>
+            <div class="shortcut-grid">
+              <div class="shortcut-panel">
+                <h4>应用内快捷键</h4>
+                ${kbdRow(['空格'], '播放 / 暂停')}
+                ${kbdRow(['←', '→'], '后退 / 快进 5 秒')}
+                ${kbdRow(['↑', '↓'], '音量加减')}
+                ${kbdRow(['Ctrl', 'K'], '聚焦搜索')}
+                ${kbdRow(['Ctrl', '←'], '上一首')}
+                ${kbdRow(['Ctrl', '→'], '下一首')}
+                ${kbdRow(['M'], '静音 / 取消静音')}
+                ${kbdRow(['F'], '喜欢 / 取消喜欢当前歌曲')}
+                ${kbdRow(['L'], '显示 / 隐藏桌面歌词')}
+                ${kbdRow(['Esc'], '收起播放页 / 关闭弹窗')}
+              </div>
+              <div class="shortcut-panel">
+                <h4>系统全局快捷键</h4>
+                ${kbdRow(['Ctrl', 'Alt', 'P'], '播放 / 暂停')}
+                ${kbdRow(['Ctrl', 'Alt', '←'], '上一首')}
+                ${kbdRow(['Ctrl', 'Alt', '→'], '下一首')}
+                ${kbdRow(['Ctrl', 'Alt', '↑'], '音量 +')}
+                ${kbdRow(['Ctrl', 'Alt', '↓'], '音量 -')}
+                ${kbdRow(['Ctrl', 'Alt', 'L'], '显示 / 隐藏桌面歌词')}
+                ${kbdRow(['Ctrl', 'Alt', 'K'], '锁定 / 解锁桌面歌词')}
+                ${kbdRow(['媒体键'], '键盘上的 播放 / 上一首 / 下一首')}
+              </div>
+            </div>
+          </section>
+
+          <section class="setting-card" id="sec-about">
+            <div class="setting-head">
+              <span class="setting-icon">${icon('logo')}</span>
+              <div class="setting-head-text"><h3>关于 Lyra</h3><p>版本信息与在线更新</p></div>
+            </div>
+            <div class="about-lines">
+              <div class="about-cell"><span>版本</span><b>Lyra Desktop ${esc(info.version)}</b></div>
+              <div class="about-cell"><span>运行环境</span><b>Electron ${esc(info.electron)}</b></div>
+              <div class="about-cell"><span>内核</span><b>Chromium ${esc(info.chrome)}</b></div>
+              <div class="about-cell"><span>Node.js</span><b>${esc(info.node)}</b></div>
+            </div>
+            <div class="update-box">
+              <div class="update-info">
+                <div class="setting-label">在线更新</div>
+                <div class="setting-desc" id="updateStatus">尚未检查更新</div>
+              </div>
+              <button class="btn btn-sm btn-primary" id="setCheckUpdate" style="flex:none">${icon('sync')}检查更新</button>
+            </div>
+            <p class="form-hint" style="margin:14px 0 0">Lyra 是网易云音乐的第三方非官方桌面客户端，由 Android 版迁移优化而来，仅供个人学习与试听使用，歌曲版权归网易云音乐及版权方所有。使用非官方接口，若官方接口调整导致部分功能失效属正常现象。</p>
+          </section>
         </div>
       </div>`;
+
+    // 设置分区导航
+    el.querySelectorAll('.settings-nav-item').forEach((b) => {
+      b.onclick = () => {
+        const target = el.querySelector('#' + b.dataset.target);
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        el.querySelectorAll('.settings-nav-item').forEach((x) => x.classList.toggle('active', x === b));
+      };
+    });
 
     el.querySelectorAll('#qualityGrid .q-item').forEach((b) => {
       b.onclick = async () => {
@@ -978,7 +1102,86 @@ window.Views = (() => {
       App.syncUpdateSettingsUI();
       toast(v ? '已开启镜像自动加速' : '已关闭镜像加速，仅使用 GitHub 直连', 'ok', 1800);
     };
+
+    // 桌面歌词设置
+    const lyrEnabledBtn = $('#lyrEnabled', el);
+    if (lyrEnabledBtn) lyrEnabledBtn.onclick = async () => {
+      const next = !(App.state.store.settings.desktopLyrics !== false);
+      try {
+        const st = await lyra.invoke('lyrics:setEnabled', next);
+        Object.assign(App.state.store.settings, {
+          desktopLyrics: !!st.enabled,
+          desktopLyricsLocked: !!st.locked,
+          desktopLyricsFontSize: st.fontSize || 'md',
+          desktopLyricsOpacity: typeof st.opacity === 'number' ? st.opacity : 0.92,
+        });
+        App.applyLyricsControls(st);
+      } catch (e) { toast(cleanError(e), 'err'); }
+    };
+    const lyrLockBtn = $('#lyrLock', el);
+    if (lyrLockBtn) lyrLockBtn.onclick = async () => {
+      if (!(App.state.store.settings.desktopLyrics !== false)) {
+        toast('请先开启桌面歌词', 'info', 1600);
+        return;
+      }
+      const next = !App.state.store.settings.desktopLyricsLocked;
+      try {
+        const st = await lyra.invoke('lyrics:setOption', { locked: next });
+        App.state.store.settings.desktopLyricsLocked = !!st.locked;
+        App.applyLyricsControls(st);
+      } catch (e) { toast(cleanError(e), 'err'); }
+    };
+    el.querySelectorAll('#lyrSize button').forEach((b) => {
+      b.onclick = async () => {
+        const size = b.dataset.lyrSize;
+        try {
+          const st = await lyra.invoke('lyrics:setOption', { fontSize: size });
+          App.state.store.settings.desktopLyricsFontSize = st.fontSize || size;
+          App.applyLyricsControls(st);
+        } catch (e) { toast(cleanError(e), 'err'); }
+      };
+    });
+    const opRange = $('#lyrOpacity', el);
+    const opVal = $('#lyrOpacityVal', el);
+    if (opRange) {
+      opRange.oninput = () => { if (opVal) opVal.textContent = opRange.value + '%'; };
+      opRange.onchange = async () => {
+        const op = Math.max(0.35, Math.min(1, Number(opRange.value) / 100));
+        try {
+          const st = await lyra.invoke('lyrics:setOption', { opacity: op });
+          App.state.store.settings.desktopLyricsOpacity = typeof st.opacity === 'number' ? st.opacity : op;
+          App.applyLyricsControls(st);
+        } catch (e) { toast(cleanError(e), 'err'); }
+      };
+    }
+    const lyrReset = $('#lyrReset', el);
+    if (lyrReset) lyrReset.onclick = async () => {
+      try { await lyra.invoke('lyrics:resetPosition'); toast('桌面歌词位置已重置', 'ok', 1600); }
+      catch (e) { toast(cleanError(e), 'err'); }
+    };
+
+    // 全局快捷键开关
+    const scBtn = $('#scGlobal', el);
+    const scEl = $('#scStatus', el);
+    const renderSc = (st) => {
+      if (!scEl || !st) return;
+      scEl.textContent = scStatusText(st);
+      scEl.classList.toggle('warn', st.enabled !== false && !!(st.failed && st.failed.length));
+    };
+    if (scBtn) scBtn.onclick = async () => {
+      const next = !(App.state.store.settings.globalShortcuts !== false);
+      try {
+        const st = await lyra.invoke('shortcuts:setEnabled', next);
+        App.state.store.settings.globalShortcuts = !!(st && st.enabled);
+        scBtn.classList.toggle('on', !!(st && st.enabled));
+        scBtn.setAttribute('aria-checked', String(!!(st && st.enabled)));
+        renderSc(st);
+        toast(next ? '全局快捷键已开启' : '全局快捷键已关闭', 'ok', 1600);
+      } catch (e) { toast(cleanError(e), 'err'); }
+    };
+
     App.syncUpdateSettingsUI();
+    App.applyLyricsControls();
   }
 
   return {

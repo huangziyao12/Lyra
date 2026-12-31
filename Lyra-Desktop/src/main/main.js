@@ -6,6 +6,7 @@ const store = require('./store');
 const { api, ApiError } = require('./api');
 const downloads = require('./downloads');
 const updater = require('./updater');
+const lyrics = require('./lyrics');
 
 const isDev = !app.isPackaged;
 let mainWindow = null;
@@ -123,22 +124,34 @@ function sendToRenderer(channel, payload) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
 }
 
-function createTray() {
-  const p = iconPath('tray.png');
-  if (!fs.existsSync(p)) return;
-  const img = nativeImage.createFromPath(p).resize({ width: 16, height: 16 });
-  tray = new Tray(img);
-  tray.setToolTip('Lyra');
-  const menu = Menu.buildFromTemplate([
+function buildTrayMenu() {
+  const lyr = lyrics.state();
+  return Menu.buildFromTemplate([
     { label: '显示 Lyra', click: () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } } },
     { type: 'separator' },
     { label: '播放 / 暂停', click: () => sendToRenderer('media-key', 'playpause') },
     { label: '上一首', click: () => sendToRenderer('media-key', 'prev') },
     { label: '下一首', click: () => sendToRenderer('media-key', 'next') },
     { type: 'separator' },
+    { label: '桌面歌词', type: 'checkbox', checked: lyr.enabled, click: (item) => lyrics.setEnabled(item.checked) },
+    { label: '锁定桌面歌词（鼠标穿透）', type: 'checkbox', checked: lyr.locked, enabled: lyr.enabled, click: (item) => lyrics.setOption({ locked: item.checked }) },
+    { label: '重置歌词位置', enabled: lyr.enabled, click: () => lyrics.resetPosition() },
+    { type: 'separator' },
     { label: '退出', click: () => { quitting = true; app.quit(); } },
   ]);
-  tray.setContextMenu(menu);
+}
+
+function updateTrayMenu() {
+  if (tray) tray.setContextMenu(buildTrayMenu());
+}
+
+function createTray() {
+  const p = iconPath('tray.png');
+  if (!fs.existsSync(p)) return;
+  const img = nativeImage.createFromPath(p).resize({ width: 16, height: 16 });
+  tray = new Tray(img);
+  tray.setToolTip('Lyra');
+  updateTrayMenu();
   tray.on('click', () => {
     if (mainWindow) {
       if (mainWindow.isVisible() && mainWindow.isFocused()) mainWindow.hide();
@@ -146,6 +159,8 @@ function createTray() {
     }
   });
 }
+
+let shortcutStatus = { enabled: true, registered: [], failed: [] };
 
 function registerMediaKeys() {
   const map = {
@@ -159,6 +174,38 @@ function registerMediaKeys() {
       globalShortcut.register(key, () => sendToRenderer('media-key', action));
     } catch (_) { /* 被其他程序占用则跳过 */ }
   }
+}
+
+function registerGlobalShortcuts() {
+  try { globalShortcut.unregisterAll(); } catch (_) {}
+  registerMediaKeys();
+  const enabled = store.get().settings.globalShortcuts !== false;
+  const status = { enabled, registered: [], failed: [] };
+  if (enabled) {
+    const defs = [
+      { accel: 'CommandOrControl+Alt+P', label: '播放 / 暂停', run: () => sendToRenderer('media-key', 'playpause') },
+      { accel: 'CommandOrControl+Alt+Left', label: '上一首', run: () => sendToRenderer('media-key', 'prev') },
+      { accel: 'CommandOrControl+Alt+Right', label: '下一首', run: () => sendToRenderer('media-key', 'next') },
+      { accel: 'CommandOrControl+Alt+Up', label: '音量 +', run: () => sendToRenderer('media-key', 'volumeup') },
+      { accel: 'CommandOrControl+Alt+Down', label: '音量 -', run: () => sendToRenderer('media-key', 'volumedown') },
+      { accel: 'CommandOrControl+Alt+L', label: '显示 / 隐藏桌面歌词', run: () => lyrics.setEnabled(!lyrics.state().enabled) },
+      {
+        accel: 'CommandOrControl+Alt+K',
+        label: '锁定 / 解锁桌面歌词',
+        run: () => {
+          const st = lyrics.state();
+          if (st.enabled) lyrics.setOption({ locked: !st.locked });
+        },
+      },
+    ];
+    for (const d of defs) {
+      let ok = false;
+      try { ok = globalShortcut.register(d.accel, d.run); } catch (_) { ok = false; }
+      (ok ? status.registered : status.failed).push({ accelerator: d.accel, label: d.label });
+    }
+  }
+  shortcutStatus = status;
+  return status;
 }
 
 /* ------------------------------ IPC ------------------------------ */
@@ -375,6 +422,13 @@ function registerIpc() {
     const target = /^https:\/\/github\.com\//i.test(url || '') ? url : updater.RELEASE_PAGE;
     shell.openExternal(target);
   });
+
+  ipcMain.handle('shortcuts:status', () => shortcutStatus);
+  ipcMain.handle('shortcuts:setEnabled', (_e, enabled) => {
+    store.get().settings.globalShortcuts = !!enabled;
+    store.save(true);
+    return registerGlobalShortcuts();
+  });
 }
 
 /* ------------------------------ 启动 ------------------------------ */
@@ -388,8 +442,17 @@ app.whenReady().then(() => {
   nativeTheme.themeSource = store.get().settings.theme === 'light' ? 'light' : store.get().settings.theme === 'system' ? 'system' : 'dark';
   registerIpc();
   createWindow();
+  lyrics.init({
+    store,
+    preloadPath: path.join(__dirname, '../preload/preload.js'),
+    isQuitting: () => quitting,
+    onChange: (st) => {
+      updateTrayMenu();
+      sendToRenderer('lyrics:changed', st);
+    },
+  });
   try { createTray(); } catch (e) { console.warn('[tray]', e.message); }
-  registerMediaKeys();
+  registerGlobalShortcuts();
   updater.scheduleAutoCheck();
 });
 

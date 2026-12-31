@@ -32,6 +32,7 @@
     applyTheme, updateQualityLabels, songMenu, playlistMenu, openLogin, closeModal,
     openCreatePlaylist, openAddToPlaylist, confirmDialog, showMenu,
     checkForUpdates, showUpdateDialog, updateStatusText, syncUpdateSettingsUI, onUpdateState,
+    syncDesktopLyrics, applyLyricsControls, toggleDesktopLyrics,
   };
   window.App = App;
 
@@ -54,6 +55,13 @@
 
     bindStaticEvents();
     bindPlayerEvents();
+    initDesktopLyrics();
+    lyra.invoke('app:info').then((info) => {
+      if (info && info.version) {
+        const bv = $('.brand-ver');
+        if (bv) bv.textContent = 'v' + info.version;
+      }
+    }).catch(() => {});
     refreshDownloads();
     lyra.on('update:state', (st) => onUpdateState(st));
     lyra.invoke('update:state').then((st) => { if (st) onUpdateState(st); }).catch(() => {});
@@ -727,7 +735,10 @@
     const s = S.store.settings || {};
     [['#updAuto', s.autoCheckUpdate !== false], ['#updMirror', s.updateMirror !== false]].forEach(([sel, on]) => {
       const b = $(sel);
-      if (b) { b.classList.toggle('on', on); b.textContent = on ? '已开启' : '已关闭'; }
+      if (b) {
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-checked', String(on));
+      }
     });
   }
 
@@ -1167,16 +1178,20 @@
         updateTrackUI();
         updatePlayUI();
         updateTimeUI();
+        syncDesktopLyrics();
       } else if (type === 'state') {
         updatePlayUI();
         updateTrackTag();
         renderQueue();
+        syncDesktopLyrics();
       } else if (type === 'time') {
         updateTimeUI();
       } else if (type === 'lyric') {
         updateLyricActive();
+        syncDesktopLyrics();
       } else if (type === 'lyrics') {
         renderLyrics();
+        syncDesktopLyrics();
       } else if (type === 'queue') {
         renderQueue();
         updatePlayUI();
@@ -1246,6 +1261,7 @@
     $('#pbTitle').onclick = () => openOverlay(false);
     $('#pbArtists').onclick = () => { const c = Player.state.current; if (c && c.artistId) navigate('artist', { id: c.artistId }); };
     $('#pbLyrics').onclick = () => openOverlay(true);
+    $('#pbLyricsDesk').onclick = () => toggleDesktopLyrics();
     $('#pbQueue').onclick = () => toggleQueue();
     $('#pbQuality').onclick = (e) => qualityMenu(e);
     $('#pbVolIcon').onclick = () => { Player.toggleMute(); persistVolume(); };
@@ -1332,6 +1348,20 @@
       else if (action === 'next') Player.next(false);
       else if (action === 'prev') Player.prev();
       else if (action === 'stop') Player.pause();
+      else if (action === 'volumeup') { Player.setVolume(Math.min(1, Player.state.volume + 0.05)); persistVolume(); }
+      else if (action === 'volumedown') { Player.setVolume(Math.max(0, Player.state.volume - 0.05)); persistVolume(); }
+    });
+    lyra.on('lyrics:changed', (st) => {
+      if (!st) return;
+      const prev = S.store.settings.desktopLyrics !== false;
+      S.store.settings.desktopLyrics = !!st.enabled;
+      S.store.settings.desktopLyricsLocked = !!st.locked;
+      S.store.settings.desktopLyricsFontSize = st.fontSize || 'md';
+      S.store.settings.desktopLyricsOpacity = typeof st.opacity === 'number' ? st.opacity : 0.92;
+      applyLyricsControls(st);
+      if (prev !== !!st.enabled) {
+        toast(st.enabled ? '桌面歌词已开启' : '桌面歌词已关闭', st.enabled ? 'ok' : 'info', 1400);
+      }
     });
 
     // 键盘快捷键
@@ -1358,6 +1388,15 @@
         if (Player.state.current || Player.state.queue.length) Player.toggle();
         return;
       }
+      if (!ctrl && !e.altKey && (e.key === 'm' || e.key === 'M')) {
+        e.preventDefault(); Player.toggleMute(); persistVolume(); return;
+      }
+      if (!ctrl && !e.altKey && (e.key === 'f' || e.key === 'F')) {
+        e.preventDefault(); if (Player.state.current) toggleLike(Player.state.current); return;
+      }
+      if (!ctrl && !e.altKey && (e.key === 'l' || e.key === 'L')) {
+        e.preventDefault(); toggleDesktopLyrics(); return;
+      }
       if (ctrl && e.key === 'ArrowLeft') { e.preventDefault(); Player.prev(); return; }
       if (ctrl && e.key === 'ArrowRight') { e.preventDefault(); Player.next(false); return; }
       if (e.key === 'ArrowLeft') { e.preventDefault(); Player.seek(Math.max(0, Player.state.currentTime - 5000)); return; }
@@ -1371,6 +1410,99 @@
       if (e.target.closest('input, textarea')) return;
       e.preventDefault();
     });
+  }
+
+  /* ============================ 桌面歌词 ============================ */
+
+  let lyricsInitDone = false;
+
+  function applyLyricsControls(st) {
+    if (!st) {
+      const s = S.store.settings || {};
+      st = {
+        enabled: s.desktopLyrics !== false,
+        locked: !!s.desktopLyricsLocked,
+        fontSize: s.desktopLyricsFontSize || 'md',
+        opacity: typeof s.desktopLyricsOpacity === 'number' ? s.desktopLyricsOpacity : 0.92,
+      };
+    }
+    const eb = $('#lyrEnabled');
+    if (eb) { eb.classList.toggle('on', !!st.enabled); eb.setAttribute('aria-checked', String(!!st.enabled)); }
+    const lb = $('#lyrLock');
+    if (lb) {
+      lb.classList.toggle('on', !!st.locked);
+      lb.setAttribute('aria-checked', String(!!st.locked));
+      lb.disabled = !st.enabled;
+      lb.classList.toggle('disabled', !st.enabled);
+    }
+    $$('#lyrSize button').forEach((b) => b.classList.toggle('active', b.dataset.lyrSize === st.fontSize));
+    const r = $('#lyrOpacity');
+    if (r && document.activeElement !== r) r.value = String(Math.round((Number(st.opacity) || 0.92) * 100));
+    const v = $('#lyrOpacityVal');
+    if (v) v.textContent = Math.round((Number(st.opacity) || 0.92) * 100) + '%';
+    const pb = $('#pbLyricsDesk');
+    if (pb) {
+      pb.classList.toggle('on', !!st.enabled);
+      pb.title = st.enabled ? '桌面歌词已开启（点击关闭）' : '桌面歌词已关闭（点击开启）';
+    }
+  }
+
+  function syncDesktopLyrics() {
+    const st = Player.state;
+    const cur = st.current;
+    const lyrics = st.lyrics;
+    const lines = (lyrics && Array.isArray(lyrics.lines)) ? lyrics.lines : [];
+    let idx = lines.length && Number.isFinite(st.lyricIndex) ? st.lyricIndex : 0;
+    idx = Math.max(0, Math.min(lines.length - 1, idx));
+    const line = lines[idx] || null;
+    let text = '';
+    if (!cur) text = '播放一首歌，歌词会同步显示在这里';
+    else if (!lyrics) text = '歌词加载中…';
+    else if (!lines.length) text = '纯音乐 · 暂无歌词';
+    else text = line ? line.text : '';
+    let next = lines[idx + 1] || null;
+    if (next && line && next.text === line.text) next = lines[idx + 2] || null;
+    const payload = {
+      hasSong: !!cur,
+      playing: !!st.playing,
+      title: cur ? (cur.name || '') : '',
+      artist: cur ? (cur.artists || cur.ar || '') : '',
+      text,
+      translation: line && line.translation ? line.translation : '',
+      nextText: next && next.text ? next.text : '',
+      index: idx,
+      total: lines.length,
+    };
+    lyra.invoke('lyrics:sync', payload).catch(() => {});
+  }
+
+  function toggleDesktopLyrics() {
+    const next = !(S.store.settings.desktopLyrics !== false);
+    S.store.settings.desktopLyrics = next;
+    applyLyricsControls();
+    lyra.invoke('lyrics:setEnabled', next).then((st) => {
+      if (st) {
+        Object.assign(S.store.settings, {
+          desktopLyrics: !!st.enabled,
+          desktopLyricsLocked: !!st.locked,
+          desktopLyricsFontSize: st.fontSize || 'md',
+          desktopLyricsOpacity: typeof st.opacity === 'number' ? st.opacity : 0.92,
+        });
+        applyLyricsControls(st);
+      }
+    }).catch((e) => {
+      S.store.settings.desktopLyrics = !next;
+      applyLyricsControls();
+      toast(cleanError(e), 'err');
+    });
+  }
+
+  function initDesktopLyrics() {
+    if (lyricsInitDone) return;
+    lyricsInitDone = true;
+    applyLyricsControls();
+    syncDesktopLyrics();
+    setTimeout(syncDesktopLyrics, 1200);
   }
 
   function persistMode() {
