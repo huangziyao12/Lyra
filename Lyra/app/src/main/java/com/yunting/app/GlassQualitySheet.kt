@@ -100,15 +100,21 @@ object GlassQualitySheet {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         ))
-        val panelHeight = minOf(UI.dp(430), (activity.resources.displayMetrics.heightPixels * 0.68f).toInt())
+        val land = UI.isLandscape(activity)
+        val dm = activity.resources.displayMetrics
+        val panelHeight = if (land) {
+            minOf(UI.dp(520), (dm.heightPixels * 0.88f).toInt())
+        } else {
+            minOf(UI.dp(430), (dm.heightPixels * 0.68f).toInt())
+        }
         root.addView(panel, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
+            if (land) minOf(dm.widthPixels - UI.dp(20), UI.dp(520)) else ViewGroup.LayoutParams.MATCH_PARENT,
             panelHeight,
-            Gravity.BOTTOM,
+            if (land) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.BOTTOM,
         ).apply {
             leftMargin = UI.dp(10)
             rightMargin = UI.dp(10)
-            bottomMargin = UI.dp(10)
+            bottomMargin = UI.dp(if (land) 8 else 10)
         })
         dialog.setContentView(root)
         dialog.setCanceledOnTouchOutside(false)

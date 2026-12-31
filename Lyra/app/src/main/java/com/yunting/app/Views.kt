@@ -22,7 +22,7 @@ fun songRow(
     onMore: (() -> Unit)? = null,
 ): LinearLayout {
     val row = UI.row(ctx).apply {
-        background = UI.rippleBg(Color.TRANSPARENT, 12, 0x12111111)
+        background = UI.rippleBg(if (active) C.RED_SOFT else Color.TRANSPARENT, 12, 0x12111111)
         setPadding(UI.dp(6), UI.dp(6), UI.dp(4), UI.dp(6))
         isClickable = true
         isFocusable = true

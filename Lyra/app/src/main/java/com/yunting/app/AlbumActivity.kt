@@ -2,6 +2,7 @@ package com.yunting.app
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
@@ -12,16 +13,19 @@ import android.widget.ScrollView
 
 class AlbumActivity : Activity() {
     private var albumId = 0L
+    private var lastOrientation = Configuration.ORIENTATION_PORTRAIT
     private lateinit var body: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         UI.statusBar(this)
+        lastOrientation = resources.configuration.orientation
         albumId = intent.getLongExtra("id", 0L)
         if (albumId <= 0L) {
             finish()
             return
         }
+        val land = UI.isLandscape(this)
         val root = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -30,16 +34,31 @@ class AlbumActivity : Activity() {
         }
         val scroll = ScrollView(this).apply { isFillViewport = true }
         body = UI.column(this).apply {
-            setPadding(UI.dp(18), UI.dp(16), UI.dp(18), UI.dp(32))
+            setPadding(
+                if (land) UI.dp(72) else UI.dp(18),
+                UI.dp(if (land) 10 else 16),
+                if (land) UI.dp(72) else UI.dp(18),
+                UI.dp(32),
+            )
         }
         scroll.addView(body)
+        val width = if (land) minOf(resources.displayMetrics.widthPixels, UI.dp(860)) else ViewGroup.LayoutParams.MATCH_PARENT
         root.addView(scroll, FrameLayout.LayoutParams(
+            width,
             ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
+            Gravity.CENTER_HORIZONTAL,
         ))
         setContentView(root)
         renderLoading()
         load()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (newConfig.orientation != lastOrientation) {
+            lastOrientation = newConfig.orientation
+            recreate()
+        }
     }
 
     private fun toolbar(title: String) {

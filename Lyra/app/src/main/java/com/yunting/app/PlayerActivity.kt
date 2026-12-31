@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -62,6 +63,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private lateinit var vinylView: VinylView
     private lateinit var artHost: FrameLayout
     private lateinit var titleRow: LinearLayout
+    private var artColumn: LinearLayout? = null
+    private var lastOrientation = Configuration.ORIENTATION_PORTRAIT
     private lateinit var heartIcon: IconView
     private var heartLiked = false
     private var lyricsOnly = false
@@ -70,6 +73,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         UI.statusBar(this)
+        lastOrientation = resources.configuration.orientation
         if (PlayerController.current == null) {
             finish()
             return
@@ -78,6 +82,14 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         buildUi()
         renderSong()
         updateProgress()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (newConfig.orientation != lastOrientation) {
+            lastOrientation = newConfig.orientation
+            recreate()
+        }
     }
 
     override fun onDestroy() {
@@ -123,16 +135,24 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         val dm = resources.displayMetrics
         val heightDp = dm.heightPixels / dm.density
         val widthDp = dm.widthPixels / dm.density
+        val landscape = UI.isLandscape(this)
         val square = kotlin.math.abs(widthDp - heightDp) < 28f
         val compact = heightDp < 720f || square
-        val compactControls = widthDp < 340f
+        val compactControls = widthDp < 340f || landscape
         val modeSize = if (compactControls) 36 else 42
         val sideSize = if (compactControls) 42 else 48
-        val playSize = if (compactControls) 58 else 66
+        val playSize = if (compactControls) 54 else 66
         val controlGap = if (compactControls) 4 else 6
-        val coverSize = min(dm.widthPixels - UI.dp(80), (dm.heightPixels * 0.27f).toInt())
-            .coerceIn(UI.dp(120), UI.dp(260))
-        val lyricHeight = if (compact) UI.dp(96) else if (heightDp < 820f) UI.dp(140) else UI.dp(180)
+        val coverSize = if (landscape) {
+            minOf((dm.heightPixels * 0.43f).toInt(), UI.dp(200), (dm.widthPixels * 0.26f).toInt())
+                .coerceAtLeast(UI.dp(112))
+        } else {
+            min(dm.widthPixels - UI.dp(80), (dm.heightPixels * 0.27f).toInt())
+                .coerceIn(UI.dp(120), UI.dp(260))
+        }
+        val lyricHeight = if (landscape) {
+            (dm.heightPixels * 0.50f).toInt().coerceIn(UI.dp(128), UI.dp(240))
+        } else if (compact) UI.dp(96) else if (heightDp < 820f) UI.dp(140) else UI.dp(180)
         baseLyricHeight = lyricHeight
 
         val upper: ScrollView = if (compact) ScrollView(this) else FixedScrollView(this)
@@ -144,7 +164,10 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
         }
-        val body = UI.column(this).apply {
+        val body = if (landscape) UI.row(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UI.dp(30), UI.dp(54), UI.dp(24), UI.dp(128))
+        } else UI.column(this).apply {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(UI.dp(24), UI.dp(if (compact) 64 else 72), UI.dp(24), UI.dp(if (compact) 236 else 10))
         }
@@ -154,7 +177,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         coverFrame = FrameLayout(this).apply {
             background = UI.round(C.SURFACE, 20)
             clipToOutline = true
-            elevation = UI.dp(9).toFloat()
+            elevation = UI.dp(if (landscape) 6 else 9).toFloat()
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
         cover = CoverView(this).apply {
@@ -168,31 +191,55 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
         artHost.addView(vinylView)
-        body.addView(artHost)
-        body.addView(UI.gap(this, 18))
 
         titleRow = UI.row(this)
         val titleCol = UI.column(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        title = UI.text(this, "", 21f, C.TEXT, true, maxLines = 2)
-        artist = UI.text(this, "", 12f, C.MUTED, maxLines = 1).apply {
+        title = UI.text(this, "", if (landscape) 18f else 21f, C.TEXT, true, maxLines = 2)
+        artist = UI.text(this, "", if (landscape) 11f else 12f, C.MUTED, maxLines = 1).apply {
             setPadding(0, UI.dp(5), 0, 0)
+        }
+        if (landscape) {
+            title.gravity = Gravity.CENTER
+            artist.gravity = Gravity.CENTER
+            titleRow.gravity = Gravity.CENTER
         }
         titleCol.addView(title)
         titleCol.addView(artist)
         titleRow.addView(titleCol)
-        body.addView(titleRow)
 
-        body.addView(UI.gap(this, 10))
         lyricsView = LyricsView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, lyricHeight)
             setStatus("歌词加载中…")
             setStyle(Store.lyricScale, Store.lyricTranslation)
             isClickable = true
             setOnClickListener { toggleLyricsOnly() }
         }
-        body.addView(lyricsView)
+        if (landscape) {
+            // 横屏双栏：左侧封面与歌曲信息，右侧大歌词区，底部控制条压缩为横向 Dock
+            val leftCol = UI.column(this).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            artColumn = leftCol
+            leftCol.addView(artHost)
+            leftCol.addView(UI.gap(this, 14))
+            leftCol.addView(titleRow, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+            body.addView(leftCol)
+            body.addView(UI.hGap(this, 30))
+            lyricsView.layoutParams = LinearLayout.LayoutParams(0, lyricHeight, 1.6f)
+            body.addView(lyricsView)
+        } else {
+            artColumn = null
+            body.addView(artHost)
+            body.addView(UI.gap(this, 18))
+            body.addView(titleRow)
+            body.addView(UI.gap(this, 10))
+            lyricsView.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, lyricHeight)
+            body.addView(lyricsView)
+        }
         upper.addView(body)
         root.addView(upper)
         upperView = upper
@@ -250,7 +297,12 @@ class PlayerActivity : Activity(), PlayerController.Listener {
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(C.FADE_TOP, C.FADE_BOTTOM),
             )
-            setPadding(UI.dp(18), UI.dp(26), UI.dp(18), UI.dp(12))
+            setPadding(
+                if (landscape) UI.dp(28) else UI.dp(18),
+                UI.dp(if (landscape) 12 else 26),
+                if (landscape) UI.dp(28) else UI.dp(18),
+                UI.dp(if (landscape) 8 else 12),
+            )
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -265,7 +317,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             splitTrack = false
             setPadding(UI.dp(10), 0, UI.dp(10), 0)
             thumbOffset = UI.dp(8)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, UI.dp(30))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, UI.dp(if (landscape) 26 else 30))
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
                     if (fromUser) {
@@ -298,10 +350,10 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         times.addView(timeTotal)
         bottom.addView(times)
 
-        // 音质 + 收藏：放在播放键正上方
+        // 音质 + 收藏：竖屏放在播放键正上方，横屏放在控制 Dock 左侧
         val qualityRow = UI.row(this).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, UI.dp(6), 0, UI.dp(2))
+            gravity = if (landscape) Gravity.START or Gravity.CENTER_VERTICAL else Gravity.CENTER
+            setPadding(if (landscape) UI.dp(4) else 0, UI.dp(if (landscape) 2 else 6), 0, UI.dp(2))
         }
         qualityChip = AppGlassView(this).apply {
             cornerRadius = UI.dp(16).toFloat()
@@ -342,14 +394,12 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         heartIcon = heart.getChildAt(heart.childCount - 1) as IconView
         heartIcon.setColor(C.RED)
         qualityRow.addView(heart)
-        bottom.addView(qualityRow)
         statusText = UI.text(this, "", 9.5f, C.MUTED).apply {
-            gravity = Gravity.CENTER
+            gravity = if (landscape) Gravity.START else Gravity.CENTER
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(0, 0, 0, UI.dp(2))
+            setPadding(if (landscape) UI.dp(4) else 0, 0, 0, UI.dp(2))
         }
-        bottom.addView(statusText)
 
         val controls = UI.row(this).apply { gravity = Gravity.CENTER }
         val modeButton = glassIconButton(playModeIcon(PlayerController.playMode), modeSize) {
@@ -405,7 +455,30 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             Haptics.tap()
             showQueue()
         })
-        bottom.addView(controls)
+        if (landscape) {
+            val dock = UI.row(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, UI.dp(2), 0, 0)
+            }
+            val metaCol = UI.column(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            metaCol.addView(qualityRow, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+            metaCol.addView(statusText, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+            dock.addView(metaCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            dock.addView(controls, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+            bottom.addView(dock)
+        } else {
+            bottom.addView(qualityRow)
+            bottom.addView(statusText)
+            bottom.addView(controls)
+        }
         root.addView(bottom)
 
         buildOverlay(root)
@@ -476,6 +549,37 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private fun toggleLyricsOnly() {
         val on = !lyricsOnly
         lyricsOnly = on
+        if (UI.isLandscape(this)) {
+            val artCol = artColumn
+            val dm = resources.displayMetrics
+            lyricsView.animate().cancel()
+            if (on) {
+                // 横屏沉浸歌词：隐藏左侧封面栏，歌词占满整行并放大字号
+                artCol?.visibility = View.GONE
+                lyricsView.animate().alpha(0f).setDuration(100L).withEndAction {
+                    if (!lyricsOnly) return@withEndAction
+                    lyricsView.layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        (dm.heightPixels - UI.dp(200)).coerceAtLeast(UI.dp(150)),
+                    )
+                    lyricsView.requestLayout()
+                    lyricsView.setLarge(true)
+                    lyricsView.alpha = 0f
+                    lyricsView.animate().alpha(1f).setDuration(300L).start()
+                }.start()
+            } else {
+                lyricsView.animate().alpha(0f).setDuration(100L).withEndAction {
+                    if (lyricsOnly) return@withEndAction
+                    lyricsView.layoutParams = LinearLayout.LayoutParams(0, baseLyricHeight, 1.6f)
+                    lyricsView.requestLayout()
+                    lyricsView.setLarge(false)
+                    artCol?.visibility = View.VISIBLE
+                    lyricsView.alpha = 0f
+                    lyricsView.animate().alpha(1f).setDuration(240L).start()
+                }.start()
+            }
+            return
+        }
         artHost.animate().cancel()
         titleRow.animate().cancel()
         lyricsView.animate().cancel()
@@ -871,8 +975,11 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             0,
             Gravity.BOTTOM,
         ).apply {
-            leftMargin = UI.dp(10)
-            rightMargin = UI.dp(10)
+            val side = if (UI.isLandscape(this@PlayerActivity)) {
+                maxOf(UI.dp(10), (resources.displayMetrics.widthPixels - UI.dp(560)) / 2)
+            } else UI.dp(10)
+            leftMargin = side
+            rightMargin = side
             bottomMargin = UI.dp(10)
         })
         root.addView(overlayHost, FrameLayout.LayoutParams(
@@ -883,7 +990,11 @@ class PlayerActivity : Activity(), PlayerController.Listener {
 
     private fun panelHeight(): Int {
         val dm = resources.displayMetrics
-        return min((dm.heightPixels * 0.62f).toInt(), UI.dp(560))
+        return if (UI.isLandscape(this)) {
+            min((dm.heightPixels * 0.86f).toInt(), UI.dp(440))
+        } else {
+            min((dm.heightPixels * 0.62f).toInt(), UI.dp(560))
+        }
     }
 
     private fun showOverlayShell() {

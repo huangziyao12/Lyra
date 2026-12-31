@@ -2,6 +2,7 @@ package com.yunting.app
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
@@ -35,6 +36,7 @@ class LoginActivity : Activity() {
     private var captchaMode = true
     private var loggingIn = false
     private var smsCountdown = 0
+    private var lastOrientation = Configuration.ORIENTATION_PORTRAIT
 
     private lateinit var qrTab: TextView
     private lateinit var phoneTab: TextView
@@ -81,9 +83,18 @@ class LoginActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         UI.statusBar(this)
+        lastOrientation = resources.configuration.orientation
         buildUi()
         showTab(true)
         startQr()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (newConfig.orientation != lastOrientation) {
+            lastOrientation = newConfig.orientation
+            recreate()
+        }
     }
 
     override fun onResume() {
@@ -114,8 +125,12 @@ class LoginActivity : Activity() {
         val root = UI.column(this).apply { setBackgroundColor(C.BG) }
         root.addView(topBar(this, "登录", { finish() }))
         val scroll = ScrollView(this)
+        val land = UI.isLandscape(this)
+        val sidePad = if (land) {
+            maxOf(UI.dp(24), (resources.displayMetrics.widthPixels - UI.dp(560)) / 2)
+        } else UI.dp(24)
         val body = UI.column(this).apply {
-            setPadding(UI.dp(24), UI.dp(8), UI.dp(24), UI.dp(28))
+            setPadding(sidePad, UI.dp(8), sidePad, UI.dp(28))
         }
         body.addView(UI.text(this, "登录网易云", 26f, C.TEXT, true))
         body.addView(UI.gap(this, 6))

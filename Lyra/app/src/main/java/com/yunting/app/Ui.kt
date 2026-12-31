@@ -54,6 +54,12 @@ object UI {
     fun dp(v: Int): Int = (v * android.content.res.Resources.getSystem().displayMetrics.density).roundToInt()
     fun dp(v: Float): Int = (v * android.content.res.Resources.getSystem().displayMetrics.density).roundToInt()
 
+    /** 是否处于横屏布局（宽明显大于高，避免小尺寸折叠屏误判） */
+    fun isLandscape(ctx: Context): Boolean {
+        val dm = ctx.resources.displayMetrics
+        return dm.widthPixels > dm.heightPixels && dm.widthPixels >= dp(520)
+    }
+
     fun text(
         ctx: Context,
         value: CharSequence,
@@ -195,11 +201,15 @@ object UI {
 
     fun sectionHeader(ctx: Context, title: String, action: String? = null, onAction: (() -> Unit)? = null): LinearLayout =
         row(ctx).apply {
+            addView(View(ctx).apply {
+                background = round(C.RED, 3)
+                layoutParams = LinearLayout.LayoutParams(dp(4), dp(17)).apply { rightMargin = dp(8) }
+            })
             addView(text(ctx, title, 18f, C.TEXT, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             if (action != null) {
-                addView(text(ctx, action, 12f, C.MUTED).apply {
+                addView(text(ctx, action, 12f, C.RED, true).apply {
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(8), dp(6), 0, dp(6))
+                    setPadding(dp(8), dp(6), dp(4), dp(6))
                     if (onAction != null) {
                         isClickable = true
                         setOnClickListener { onAction() }

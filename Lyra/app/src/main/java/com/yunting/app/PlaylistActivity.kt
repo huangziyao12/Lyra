@@ -3,6 +3,7 @@ package com.yunting.app
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -46,6 +47,7 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
     private var adapter: SongAdapter? = null
     private var loading = false
     private var selectionMode = false
+    private var lastOrientation = Configuration.ORIENTATION_PORTRAIT
     private val selectedIds = linkedSetOf<Long>()
     private lateinit var selectionBar: LinearLayout
     private lateinit var selectionCount: TextView
@@ -54,12 +56,21 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         UI.statusBar(this)
+        lastOrientation = resources.configuration.orientation
         playlistId = intent.getLongExtra("id", 0L)
         initialName = intent.getStringExtra("name").orEmpty()
         initialCover = intent.getStringExtra("cover").orEmpty()
         PlayerController.addListener(this)
         buildUi()
         load()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (newConfig.orientation != lastOrientation) {
+            lastOrientation = newConfig.orientation
+            recreate()
+        }
     }
 
     override fun onResume() {
@@ -140,10 +151,11 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
 
         val frame = FrameLayout(this)
         root.addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        val land = UI.isLandscape(this)
         listView = ListView(this).apply {
             divider = null
             dividerHeight = 0
-            setPadding(UI.dp(8), 0, UI.dp(8), UI.dp(24))
+            setPadding(if (land) UI.dp(36) else UI.dp(8), 0, if (land) UI.dp(36) else UI.dp(8), UI.dp(24))
             clipToPadding = false
             setBackgroundColor(C.BG)
             isVerticalScrollBarEnabled = false
@@ -365,10 +377,11 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
         val top = UI.row(this).apply {
             setPadding(UI.dp(6), UI.dp(8), UI.dp(6), UI.dp(4))
         }
+        val coverDp = if (UI.isLandscape(this)) 138 else 130
         headerCover = CoverView(this).apply {
             setRadiusDp(14)
             load(initialCover)
-            layoutParams = LinearLayout.LayoutParams(UI.dp(130), UI.dp(130))
+            layoutParams = LinearLayout.LayoutParams(UI.dp(coverDp), UI.dp(coverDp))
         }
         top.addView(headerCover)
         val info = UI.column(this).apply {

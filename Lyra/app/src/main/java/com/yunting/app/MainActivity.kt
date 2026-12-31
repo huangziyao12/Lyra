@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.app.AlertDialog
+import android.content.res.Configuration
 import android.app.DownloadManager
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -41,7 +42,9 @@ class MainActivity : Activity(), PlayerController.Listener {
 
     private lateinit var content: FrameLayout
     private lateinit var miniBar: AppGlassView
-    private lateinit var navPanel: View
+    private var navPanel: View? = null
+    private val railItems = mutableListOf<Triple<View, IconView, TextView>>()
+    private var lastOrientation = Configuration.ORIENTATION_PORTRAIT
     private var syncingTabBar = false
     private lateinit var miniCover: CoverView
     private lateinit var miniTitle: TextView
@@ -95,11 +98,13 @@ class MainActivity : Activity(), PlayerController.Listener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         UI.statusBar(this)
+        lastOrientation = resources.configuration.orientation
         PlayerController.init(this)
         PlayerController.addListener(this)
         lastLogged = Store.isLoggedIn
         buildRoot()
-        showTab(TAB_HOME)
+        val initialTab = savedInstanceState?.getInt("tab", TAB_HOME) ?: TAB_HOME
+        showTab(initialTab.coerceIn(TAB_HOME, TAB_MINE))
         updateMini()
         if (Build.VERSION.SDK_INT <= 28 &&
             checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
@@ -149,6 +154,20 @@ class MainActivity : Activity(), PlayerController.Listener {
         super.onDestroy()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("tab", tab)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (newConfig.orientation != lastOrientation) {
+            lastOrientation = newConfig.orientation
+            // 横竖屏使用不同的导航与内容布局，重建以套用新布局并保留当前 Tab
+            recreate()
+        }
+    }
+
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (tab != TAB_HOME) {
@@ -159,38 +178,123 @@ class MainActivity : Activity(), PlayerController.Listener {
     }
 
     private fun buildRoot() {
+        val land = UI.isLandscape(this)
         val root = FrameLayout(this).apply { setBackgroundColor(C.BG) }
-        content = FrameLayout(this).apply { setBackgroundColor(C.BG) }
+        content = FrameLayout(this).apply {
+            setBackgroundColor(C.BG)
+            if (land) setPadding(UI.dp(88), 0, 0, 0)
+        }
         root.addView(content, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         ))
 
         val bottom = UI.column(this).apply {
-            setPadding(UI.dp(12), 0, UI.dp(12), UI.dp(10))
+            setPadding(
+                if (land) UI.dp(4) else UI.dp(12),
+                0,
+                if (land) UI.dp(8) else UI.dp(12),
+                if (land) UI.dp(6) else UI.dp(10),
+            )
             clipChildren = false
         }
         miniBar = buildMini()
         miniBar.visibility = View.GONE
         bottom.addView(miniBar, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            UI.dp(64),
+            UI.dp(if (land) 58 else 64),
         ).apply {
-            bottomMargin = UI.dp(8)
+            bottomMargin = UI.dp(if (land) 6 else 8)
         })
-        navPanel = buildNav()
-        bottom.addView(navPanel, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        ))
+        if (land) {
+            navPanel = null
+            root.addView(buildLandscapeRail(), FrameLayout.LayoutParams(
+                UI.dp(68),
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.START or Gravity.CENTER_VERTICAL,
+            ).apply {
+                leftMargin = UI.dp(10)
+            })
+        } else {
+            navPanel = buildNav()
+            bottom.addView(navPanel, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+        }
         root.addView(bottom, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM,
-        ))
+        ).apply {
+            if (land) {
+                leftMargin = UI.dp(90)
+                rightMargin = UI.dp(6)
+                bottomMargin = UI.dp(4)
+            }
+        })
         setContentView(root)
         miniBar.backdropSource = content
         setNavBackdrop(content)
+    }
+
+    /** 横屏左侧液态玻璃导航栏，替代底部横向 Tab，释放纵向空间给内容。 */
+    private fun buildLandscapeRail(): View {
+        railItems.clear()
+        val rail = AppGlassView(this).apply {
+            cornerRadius = UI.dp(32).toFloat()
+            material = GlassMaterial.REGULAR
+            backdropSource = content
+            enableDynamicBackground = true
+            enablePressEffect = false
+            enableShadow = false
+            enableEdgeHighlight = true
+            enableChromaticDispersion = true
+            dispersionStrength = 0.06f
+            bevelWidth = UI.dp(12).toFloat()
+            refractionHeight = UI.dp(7).toFloat()
+            refractionFalloff = 2.2f
+            blurAmount = 0.12f
+            saturation = 150f
+            enableAdaptiveTint = false
+            overLight = !Theme.dark
+            setGlassTint(C.GLASS_TINT, 0.32f)
+        }
+        val column = UI.column(this).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(UI.dp(6), UI.dp(10), UI.dp(6), UI.dp(10))
+        }
+        val tabs = listOf(
+            Triple(Icon.HOME, "首页", 0),
+            Triple(Icon.SEARCH, "搜索", 1),
+            Triple(Icon.DOWNLOAD, "下载", 2),
+            Triple(Icon.USER, "我的", 3),
+        )
+        tabs.forEach { (icon, label, index) ->
+            val item = UI.column(this).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(0, UI.dp(8), 0, UI.dp(6))
+                isClickable = true
+                setOnClickListener { showTab(index) }
+            }
+            val iconView = UI.icon(this, icon, C.MUTED, 23)
+            item.addView(iconView, LinearLayout.LayoutParams(UI.dp(23), UI.dp(23)))
+            val labelView = UI.text(this, label, 9.5f, C.MUTED, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, UI.dp(4), 0, 0)
+            }
+            item.addView(labelView)
+            column.addView(item, LinearLayout.LayoutParams(UI.dp(54), UI.dp(52)))
+            if (index < tabs.lastIndex) {
+                column.addView(UI.gap(this, 2))
+            }
+            railItems.add(Triple(item, iconView, labelView))
+        }
+        rail.addView(column, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
+        return rail
     }
 
     private fun buildMini(): AppGlassView {
@@ -284,6 +388,13 @@ class MainActivity : Activity(), PlayerController.Listener {
         when (val bar = navPanel) {
             is LightTabBar -> bar.selectedIndex = index
             is LegacyTabBar -> bar.selectedIndex = index
+            else -> {}
+        }
+        railItems.forEachIndexed { i, (box, icon, label) ->
+            val active = i == index
+            box.background = if (active) UI.round(C.RED_SOFT, 18) else null
+            icon.setColor(if (active) C.RED else C.MUTED)
+            label.setTextColor(if (active) C.RED else C.MUTED)
         }
     }
 
@@ -353,9 +464,17 @@ class MainActivity : Activity(), PlayerController.Listener {
             TAB_DOWNLOAD -> downloadView ?: buildDownloads().also { downloadView = it }
             else -> mineView ?: buildMine().also { mineView = it }
         }
+        val land = UI.isLandscape(this)
+        val contentWidth = if (land) {
+            val avail = resources.displayMetrics.widthPixels - UI.dp(88)
+            minOf(avail, UI.dp(960))
+        } else {
+            ViewGroup.LayoutParams.MATCH_PARENT
+        }
         content.addView(view, FrameLayout.LayoutParams(
+            contentWidth,
             ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
+            if (land) Gravity.CENTER_HORIZONTAL else Gravity.START,
         ))
         syncingTabBar = true
         setNavIndex(index)
@@ -376,7 +495,7 @@ class MainActivity : Activity(), PlayerController.Listener {
     private fun buildHome(): View {
         val scroll = ScrollView(this).apply { isFillViewport = true }
         val body = UI.column(this).apply {
-            setPadding(UI.dp(16), UI.dp(12), UI.dp(16), UI.dp(158))
+            setPadding(UI.dp(16), UI.dp(12), UI.dp(16), if (UI.isLandscape(this@MainActivity)) UI.dp(84) else UI.dp(158))
         }
         val header = UI.row(this)
         val titles = UI.column(this).apply {
@@ -601,19 +720,24 @@ class MainActivity : Activity(), PlayerController.Listener {
         homeUpdatedText?.text = "更新于 " + android.text.format.DateFormat.format(
             "HH:mm", System.currentTimeMillis(),
         ) + " · 下拉刷新"
-        val screen = resources.displayMetrics.widthPixels
-        val cover = (screen - UI.dp(32) - UI.dp(12)) / 2
-        for (chunk in lists.take(12).chunked(2)) {
+        val land = UI.isLandscape(this)
+        val availW = resources.displayMetrics.widthPixels - if (land) UI.dp(88) else 0
+        val screen = if (land) minOf(availW, UI.dp(960)) else availW
+        val columns = if (land) 4 else 2
+        val gap = UI.dp(12)
+        val cover = (screen - UI.dp(32) - gap * (columns - 1)) / columns
+        for (chunk in lists.take(16).chunked(columns)) {
             val row = UI.row(this)
-            for (p in chunk) {
+            for ((idx, p) in chunk.withIndex()) {
                 val cell = playlistGridCell(this, p, cover) { openPlaylist(p) }
-                row.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    rightMargin = if (idx < columns - 1) gap else 0
+                })
             }
-            if (chunk.size == 1) row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-            row.setPadding(0, 0, 0, 0)
-            for (i in 0 until row.childCount) {
-                (row.getChildAt(i).layoutParams as? LinearLayout.LayoutParams)?.rightMargin =
-                    if (i == 0) UI.dp(12) else 0
+            for (i in chunk.size until columns) {
+                row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply {
+                    rightMargin = if (i < columns - 1) gap else 0
+                })
             }
             grid.addView(row, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -697,7 +821,7 @@ class MainActivity : Activity(), PlayerController.Listener {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         searchResults = UI.column(this).apply {
-            setPadding(0, 0, 0, UI.dp(168))
+            setPadding(0, 0, 0, if (UI.isLandscape(this@MainActivity)) UI.dp(84) else UI.dp(168))
         }
         scroll.addView(searchResults)
         root.addView(scroll)
@@ -1004,7 +1128,7 @@ class MainActivity : Activity(), PlayerController.Listener {
     private fun buildMine(): View {
         val scroll = ScrollView(this)
         val body = UI.column(this).apply {
-            setPadding(UI.dp(16), UI.dp(12), UI.dp(16), UI.dp(168))
+            setPadding(UI.dp(16), UI.dp(12), UI.dp(16), if (UI.isLandscape(this@MainActivity)) UI.dp(84) else UI.dp(168))
         }
         body.addView(UI.text(this, "我的", 26f, C.TEXT, true))
         body.addView(UI.gap(this, 16))
@@ -1717,7 +1841,7 @@ class MainActivity : Activity(), PlayerController.Listener {
     private fun buildDownloads(): View {
         val scroll = ScrollView(this).apply { isFillViewport = true }
         val body = UI.column(this).apply {
-            setPadding(UI.dp(16), UI.dp(12), UI.dp(16), UI.dp(168))
+            setPadding(UI.dp(16), UI.dp(12), UI.dp(16), if (UI.isLandscape(this@MainActivity)) UI.dp(84) else UI.dp(168))
         }
         body.addView(UI.text(this, "下载", 26f, C.TEXT, true))
         body.addView(UI.text(this, "保存到系统 Download/云听", 11.5f, C.MUTED).apply {

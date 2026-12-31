@@ -121,15 +121,21 @@ object GlassMenuSheet {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         ))
-        val panelHeight = minOf(UI.dp(440), (activity.resources.displayMetrics.heightPixels * 0.62f).toInt())
+        val land = UI.isLandscape(activity)
+        val dm = activity.resources.displayMetrics
+        val panelHeight = if (land) {
+            minOf(UI.dp(540), (dm.heightPixels * 0.86f).toInt())
+        } else {
+            minOf(UI.dp(440), (dm.heightPixels * 0.62f).toInt())
+        }
         root.addView(panel, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
+            if (land) minOf(dm.widthPixels - UI.dp(20), UI.dp(520)) else ViewGroup.LayoutParams.MATCH_PARENT,
             panelHeight,
-            Gravity.BOTTOM,
+            if (land) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.BOTTOM,
         ).apply {
             leftMargin = UI.dp(10)
             rightMargin = UI.dp(10)
-            bottomMargin = UI.dp(10)
+            bottomMargin = UI.dp(if (land) 8 else 10)
         })
         dialog.setContentView(root)
         dialog.setCanceledOnTouchOutside(false)
