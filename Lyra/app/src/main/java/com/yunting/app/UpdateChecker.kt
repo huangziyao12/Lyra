@@ -22,6 +22,7 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
@@ -78,6 +79,7 @@ object UpdateChecker {
     @Volatile private var checking = false
     @Volatile private var activeMode: String? = null
     private val checkGen = AtomicInteger(0)
+    private val checkConns = ConcurrentHashMap.newKeySet<HttpURLConnection>()
     @Volatile private var lastCheckAt = 0L
     private var pendingInstall: File? = null
     private var settingsOpened = false
@@ -117,9 +119,17 @@ object UpdateChecker {
     /** 更新下载源切换后调用：作废上一轮还在跑的检查（例如自动检查正在请求 GitHub），确保下一次严格按新渠道检查。 */
     fun onSourceChanged() {
         checkGen.incrementAndGet()
+        cancelCheckConnections()
         checking = false
         activeMode = null
         lastCheckAt = 0L
+    }
+
+    /** 立刻断开旧渠道检查正在使用的 HTTP 连接，避免切换渠道后旧 GitHub 请求继续在后台连接。 */
+    private fun cancelCheckConnections() {
+        val snapshot = ArrayList(checkConns)
+        checkConns.clear()
+        for (c in snapshot) runCatching { c.disconnect() }
     }
 
     fun check(activity: Activity, manual: Boolean = false) {
@@ -130,8 +140,9 @@ object UpdateChecker {
                 toast(activity, "正在检查更新…")
                 return
             }
-            // 渠道已切换：作废旧渠道的检查（旧线程结果会被 gen 丢弃），立即按新渠道重新开始
+            // 渠道已切换：作废旧渠道的检查并断开旧连接（旧线程结果会被 gen 丢弃），立即按新渠道重新开始
             checkGen.incrementAndGet()
+            cancelCheckConnections()
             checking = false
         }
         if (!manual && System.currentTimeMillis() - lastCheckAt < 10 * 60_000L) return
@@ -139,7 +150,7 @@ object UpdateChecker {
         activeMode = mode
         val gen = checkGen.incrementAndGet()
         checkPool.execute {
-            val result = runCatching { findUpdate(activity, mode) }
+            val result = runCatching { findUpdate(activity, mode, gen) }
             main.post {
                 if (gen != checkGen.get()) return@post
                 checking = false
@@ -157,8 +168,9 @@ object UpdateChecker {
     }
 
     /** 所有检查地址并发请求，先到先得，短暂收尾取最高版本；蓝奏云作为可选/兜底来源。 */
-    private fun findUpdate(context: Context, mode: String): UpdateInfo? {
+    private fun findUpdate(context: Context, mode: String, gen: Int): UpdateInfo? {
         val current = currentVersion(context)
+        if (gen != checkGen.get()) return null
         // 强制蓝奏云：只走桌面浏览器链路解析蓝奏云分享目录，绝不请求 GitHub API / 镜像 / Release 清单
         if (mode == "lanzou") return findLanzouUpdate(current)
 
@@ -178,7 +190,15 @@ object UpdateChecker {
         for (u in urls) {
             pool.execute {
                 try {
-                    val text = getTextFast(u)
+                    if (gen != checkGen.get()) {
+                        queue.offer(CheckOutcome(false, null))
+                        return@execute
+                    }
+                    val text = getTextFast(u, gen)
+                    if (gen != checkGen.get()) {
+                        queue.offer(CheckOutcome(false, null))
+                        return@execute
+                    }
                     val info = when {
                         u.endsWith("android-update.json") -> parseManifest(text, current)
                         u.endsWith("?per_page=30") -> parseReleases(text, current)
@@ -1020,13 +1040,17 @@ object UpdateChecker {
         else -> "$b B"
     }
 
-    private fun getTextFast(url: String): String {
-        val conn = openWithRedirect(url, mapOf("Accept" to "*/*"), connectMs = 4_000, readMs = 6_000)
+    private fun getTextFast(url: String, gen: Int): String {
+        if (gen != checkGen.get()) error("已取消")
+        val conn = openWithRedirect(url, mapOf("Accept" to "*/*"), connectMs = 4_000, readMs = 6_000, track = checkConns)
         return try {
+            if (gen != checkGen.get()) error("已取消")
             val code = conn.responseCode
             if (code !in 200..299) error("HTTP $code")
+            if (gen != checkGen.get()) error("已取消")
             conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
         } finally {
+            checkConns.remove(conn)
             conn.disconnect()
         }
     }
@@ -1037,6 +1061,7 @@ object UpdateChecker {
         headers: Map<String, String> = emptyMap(),
         connectMs: Int = 12_000,
         readMs: Int = 20_000,
+        track: MutableSet<HttpURLConnection>? = null,
     ): HttpURLConnection {
         var current = url
         repeat(6) {
@@ -1048,12 +1073,15 @@ object UpdateChecker {
                 setRequestProperty("Accept", "*/*")
                 for ((k, v) in headers) setRequestProperty(k, v)
             }
+            track?.add(conn)
             val code = runCatching { conn.responseCode }.getOrElse {
+                track?.remove(conn)
                 conn.disconnect()
                 throw it
             }
             if (code in 301..308) {
                 val location = conn.getHeaderField("Location")
+                track?.remove(conn)
                 conn.disconnect()
                 if (location.isNullOrBlank()) error("跳转地址缺失")
                 current = URI(current).resolve(location).toString()
