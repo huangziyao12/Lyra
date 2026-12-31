@@ -1335,53 +1335,6 @@ class MainActivity : Activity(), PlayerController.Listener {
         card.addView(qualityRow)
         card.addView(UI.divider(this, 16))
 
-        val hifiValue = UI.text(
-            this,
-            if (Store.hifiDirect) "官方直链" else "兼容代理",
-            12.5f,
-            C.MUTED,
-        )
-        val hifiRow = UI.row(this).apply {
-            setPadding(UI.dp(16), UI.dp(12), UI.dp(14), UI.dp(12))
-            background = UI.rippleBg(Color.TRANSPARENT, 12, 0x10111111)
-            isClickable = true
-            setOnClickListener {
-                GlassMenuSheet.show(
-                    this@MainActivity,
-                    "超清母带播放",
-                    listOf(
-                        GlassMenuEntry(
-                            "兼容代理",
-                            "安卓 8.x 可播，边下边播",
-                            !Store.hifiDirect,
-                        ),
-                        GlassMenuEntry(
-                            "官方直链",
-                            "直连网易云母带流，设备支持时更轻",
-                            Store.hifiDirect,
-                        ),
-                    ),
-                ) { which ->
-                    Store.hifiDirect = which == 1
-                    PlayerController.resetHifiFallback()
-                    hifiValue.text = if (Store.hifiDirect) "官方直链" else "兼容代理"
-                    Haptics.tap()
-                    PlayerController.reloadKernel()
-                    UI.toast(this@MainActivity, "母带播放：${hifiValue.text}")
-                }
-            }
-        }
-        hifiRow.addView(UI.column(this).apply {
-            addView(UI.text(this@MainActivity, "母带播放", 14.5f, C.TEXT))
-            addView(UI.text(this@MainActivity, "超清母带使用直链还是本地代理", 10.5f, C.MUTED).apply {
-                setPadding(0, UI.dp(3), 0, 0)
-            })
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        hifiRow.addView(hifiValue)
-        hifiRow.addView(UI.icon(this, Icon.ARROW, C.FAINT, 16))
-        card.addView(hifiRow)
-
         card.addView(groupLabel("更新与安装"))
         val versionName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()

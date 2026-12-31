@@ -104,8 +104,6 @@ object PlayerController {
     /** 本轮 load 是否已经做过一次“刷新音源重试”。 */
     private var retriedCurrentLoad = false
     private var prepareTimeout: Runnable? = null
-    private var hifiProxy: HifiStreamProxy? = null
-    private var hifiProxyFallbackFor = 0L
     private var lastHistorySongId = 0L
     private var playbackStartedAt = 0L
     private var lastAutoNextAt = 0L
@@ -451,8 +449,6 @@ object PlayerController {
     private fun stopPlayback() {
         generation++
         cancelPrepareTimeout()
-        hifiProxy?.stop()
-        hifiProxy = null
         exo?.let {
             runCatching { it.stop() }
             it.clearMediaItems()
@@ -649,10 +645,6 @@ object PlayerController {
         return next
     }
 
-    fun resetHifiFallback() {
-        hifiProxyFallbackFor = 0L
-    }
-
     /** 设置变更后按当前进度重新加载当前歌曲。 */
     fun reloadKernel() {
         if (current == null) return
@@ -666,8 +658,6 @@ object PlayerController {
         val same = Store.quality == normalized
         if (same && (actualQuality == normalized || phase == Phase.LOADING)) return
         Store.quality = normalized
-        // 允许超清母带重新尝试直链/代理，避免上一次降档结果锁死新音质
-        resetHifiFallback()
         if (current != null) {
             val livePos = runCatching { exo?.currentPosition ?: 0L }.getOrDefault(0L)
             val pos = maxOf(position, livePos).coerceAtLeast(0L)
@@ -691,48 +681,6 @@ object PlayerController {
     /* ------------------------------ 音源解析 ------------------------------ */
 
     private fun cacheKey(songId: Long, quality: String): String = "$songId:$quality"
-
-    /** 超清母带边下边播：完整缓存直接用本地，否则起本地流代理（ExoPlayer 可直接通过 HTTP Range 播放）。 */
-    private fun prepareHifiStream(songId: Long, info: SongUrl): String? {
-        val dir = File(context.cacheDir, "hifi").apply { mkdirs() }
-        val keepPrefix = "${songId}_${info.level}"
-        pruneHifiCache(dir, keepPrefix)
-        val target = File(dir, "${songId}_${info.level}.flac")
-        if (target.exists() && target.length() > 200_000L) {
-            return Uri.fromFile(target).toString()
-        }
-        val part = File(dir, "${songId}_${info.level}.part")
-        val done = File(dir, "${songId}_${info.level}.done")
-        if (part.exists() && done.exists() && part.length() > 200_000L) {
-            if (part.renameTo(target)) {
-                runCatching { done.delete() }
-                return Uri.fromFile(target).toString()
-            }
-        }
-        hifiProxy?.stop()
-        hifiProxy = null
-        val proxy = HifiStreamProxy(context, songId, info)
-        val url = proxy.start() ?: return null
-        hifiProxy = proxy
-        // 先缓冲约 1.5MB，避免高解析流刚播不久就追平下载进度
-        proxy.awaitReady(1_500_000L, 6_000L)
-        return url
-    }
-
-    /** 母带完整缓存上限 768MB，超出时按最近使用时间淘汰旧文件，避免长期占用手机空间。 */
-    private fun pruneHifiCache(dir: File, keepPrefix: String) {
-        val maxBytes = 768L * 1024L * 1024L
-        val files = runCatching {
-            dir.listFiles()?.filter { it.isFile && !it.name.startsWith(keepPrefix) }
-        }.getOrNull() ?: return
-        var total = files.sumOf { it.length() }
-        if (total <= maxBytes) return
-        files.sortedBy { it.lastModified() }.forEach { f ->
-            if (total <= maxBytes) return@forEach
-            val len = f.length()
-            if (runCatching { f.delete() }.getOrDefault(false)) total -= len
-        }
-    }
 
     private fun schedulePrefetch(quality: String) {
         if (quality.isBlank() || playMode == "single" || queue.size <= 1) return
@@ -782,8 +730,6 @@ object PlayerController {
     ) {
         val song = current ?: return
         cancelPrepareTimeout()
-        hifiProxy?.stop()
-        hifiProxy = null
         if (!isRetry) retriedCurrentLoad = false
         if (lastHistorySongId != song.id) {
             lastHistorySongId = song.id
@@ -861,12 +807,7 @@ object PlayerController {
             }
             val got = info ?: throw (lastErr ?: IllegalStateException("无法获取音源"))
             if (gen != generation) return
-            var playInfo = got
-            if (got.level == "jymaster" && (!Store.hifiDirect || hifiProxyFallbackFor == song.id)) {
-                val streamUrl = runCatching { prepareHifiStream(song.id, got) }.getOrNull()
-                if (streamUrl != null) playInfo = got.copy(url = streamUrl)
-            }
-            val finalInfo = playInfo
+            val finalInfo = got
             main.post {
                 if (gen != generation) return@post
                 beginPlayback(Uri.parse(finalInfo.url), finalInfo.level, finalInfo.trial, seek, autoPlay)
@@ -944,22 +885,14 @@ object PlayerController {
         fail(msg)
     }
 
-    /** 播放器侧失败（加载超时、IO/解码错误、音源异常中断）：母带代理回退 → 刷新音源重试一次 → 降音质 → 报错。 */
+    /** 播放器侧失败（加载超时、IO/解码错误、音源异常中断）：刷新音源重试一次 → 降音质 → 报错。 */
     private fun onEngineFailed(reason: String) {
         cancelPrepareTimeout()
         if (phase == Phase.ERROR) return
         val requested = lastRequestedQuality.ifBlank { Store.quality }
-        val songId = current?.id ?: 0L
         val pos = maxOf(position, runCatching { exo?.currentPosition ?: 0L }.getOrDefault(0L)).coerceAtLeast(0L)
         position = pos
-        // 1) 超清母带：官方直链失败 → 改走本地兼容代理再试一轮
-        if (requested == "jymaster" && Store.hifiDirect && hifiProxyFallbackFor != songId) {
-            hifiProxyFallbackFor = songId
-            message("超清母带直链失败，自动切换兼容代理")
-            load(seek = pos, autoPlay = wantPlay, qualityOverride = requested, preferLocal = false)
-            return
-        }
-        // 2) 同音质刷新一次音源地址（地址过期、网络抖动、偶发解码失败）
+        // 1) 同音质刷新一次音源地址（地址过期、网络抖动、偶发解码失败）
         if (!retriedCurrentLoad) {
             retriedCurrentLoad = true
             message("${reason}，正在重试")

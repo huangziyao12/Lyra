@@ -30,13 +30,6 @@ object Store {
             prefs.edit().putString("quality", if (value == "vivid") "exhigh" else value).apply()
         }
 
-    /** 母带播放：false=本地代理兼容模式，true=官方直链模式 */
-    var hifiDirect: Boolean
-        get() = prefs.getBoolean("hifi_direct", false)
-        set(value) {
-            prefs.edit().putBoolean("hifi_direct", value).apply()
-        }
-
     /** 更新安装：false=系统安装器，true=分享给第三方安装器 */
     var thirdPartyInstaller: Boolean
         get() = prefs.getBoolean("update_third_party", false)

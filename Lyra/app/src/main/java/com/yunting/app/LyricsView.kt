@@ -69,9 +69,6 @@ class LyricsView(context: Context) : View(context) {
     private val transPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
     }
-    private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
 
     private data class Block(
         val text: StaticLayout,
@@ -233,6 +230,7 @@ class LyricsView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
                 velocityTracker?.addMovement(event)
                 if (!moved && abs(event.y - downY) > touchSlop) moved = true
                 val dy = lastY - event.y
@@ -353,14 +351,6 @@ class LyricsView(context: Context) : View(context) {
                 distance == 2 -> C.LYRIC_MID
                 else -> C.LYRIC_FAR
             }
-            if (i == current) {
-                // 当前行加柔和红色圆角底衬，长句换行时也能一眼定位
-                highlightPaint.color = if (Theme.dark) 0x2EEC4141 else 0x12EC4141
-                canvas.drawRoundRect(
-                    dp(4f), y + dp(2f), w - dp(4f), y + block.height - dp(3f),
-                    dp(14f), dp(14f), highlightPaint,
-                )
-            }
             block.text.getPaint().color = textColor
             canvas.save()
             canvas.translate(x, y)
@@ -368,7 +358,7 @@ class LyricsView(context: Context) : View(context) {
             canvas.restore()
             val trans = block.translation
             if (trans != null) {
-                trans.getPaint().color = if (i == current) 0xCCEC4141.toInt() else C.MUTED
+                trans.getPaint().color = C.MUTED
                 canvas.save()
                 canvas.translate(x, y + block.text.height + dp(2f))
                 trans.draw(canvas)

@@ -50,7 +50,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private var chorusStart = -1L
     private var chorusEnd = -1L
     private var chorusToken = 0
-    private lateinit var upperView: ScrollView
+    private lateinit var upperView: View
     private lateinit var overlayHost: FrameLayout
     private lateinit var panelCard: AppGlassView
     private lateinit var panelContent: LinearLayout
@@ -69,6 +69,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private var heartLiked = false
     private var lyricsOnly = false
     private var baseLyricHeight = 0
+    private var compactLayout = false
+    private var portraitTopPad = 60
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -137,39 +139,65 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         val widthDp = dm.widthPixels / dm.density
         val landscape = UI.isLandscape(this)
         val square = kotlin.math.abs(widthDp - heightDp) < 28f
-        val compact = heightDp < 720f || square
+        val compact = heightDp < 760f || square
+        compactLayout = compact
         val compactControls = widthDp < 340f || landscape
         val modeSize = if (compactControls) 36 else 42
         val sideSize = if (compactControls) 42 else 48
         val playSize = if (compactControls) 54 else 66
         val controlGap = if (compactControls) 4 else 6
         val coverSize = if (landscape) {
-            minOf((dm.heightPixels * 0.43f).toInt(), UI.dp(200), (dm.widthPixels * 0.26f).toInt())
-                .coerceAtLeast(UI.dp(112))
+            minOf((dm.heightPixels * 0.32f).toInt(), UI.dp(180), (dm.widthPixels * 0.24f).toInt())
+                .coerceAtLeast(UI.dp(96))
+        } else if (compact) {
+            min(dm.widthPixels - UI.dp(96), (dm.heightPixels * 0.21f).toInt())
+                .coerceIn(UI.dp(96), UI.dp(170))
         } else {
-            min(dm.widthPixels - UI.dp(80), (dm.heightPixels * 0.27f).toInt())
-                .coerceIn(UI.dp(120), UI.dp(260))
+            min(dm.widthPixels - UI.dp(96), (dm.heightPixels * 0.23f).toInt())
+                .coerceIn(UI.dp(150), UI.dp(240))
         }
+        // 竖屏歌词区尽量放大；横屏歌词区直接撑满中部内容区，避免上下留白过大
         val lyricHeight = if (landscape) {
-            (dm.heightPixels * 0.50f).toInt().coerceIn(UI.dp(128), UI.dp(240))
-        } else if (compact) UI.dp(96) else if (heightDp < 820f) UI.dp(140) else UI.dp(180)
+            ViewGroup.LayoutParams.MATCH_PARENT
+        } else if (compact) {
+            (dm.heightPixels * 0.20f).toInt().coerceIn(UI.dp(110), UI.dp(152))
+        } else {
+            (dm.heightPixels * 0.27f).toInt().coerceIn(UI.dp(180), UI.dp(300))
+        }
         baseLyricHeight = lyricHeight
+        portraitTopPad = if (compact) 54 else 60
 
-        val upper: ScrollView = if (compact) ScrollView(this) else FixedScrollView(this)
-        upper.apply {
-            isFillViewport = true
-            background = gradient()
+        val body = if (landscape) UI.row(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UI.dp(24), 0, UI.dp(24), 0)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
-        }
-        val body = if (landscape) UI.row(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(UI.dp(30), UI.dp(54), UI.dp(24), UI.dp(128))
         } else UI.column(this).apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(UI.dp(24), UI.dp(if (compact) 64 else 72), UI.dp(24), UI.dp(if (compact) 236 else 10))
+            setPadding(UI.dp(24), UI.dp(portraitTopPad), UI.dp(24), UI.dp(if (compact) 216 else 8))
+        }
+        // 播放页整页固定不滚动：横屏用静止容器、竖屏用 FixedScrollView，
+        // 避免父容器抢走歌词竖向手势，也避免整页被拖动时玻璃控件底图错位变形
+        val upper: ViewGroup = if (landscape) {
+            FrameLayout(this).apply {
+                background = gradient()
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                setPadding(0, UI.dp(50), 0, UI.dp(118))
+            }
+        } else {
+            FixedScrollView(this).apply {
+                isFillViewport = true
+                background = gradient()
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            }
         }
         artHost = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(coverSize, coverSize)
@@ -216,27 +244,27 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             setOnClickListener { toggleLyricsOnly() }
         }
         if (landscape) {
-            // 横屏双栏：左侧封面与歌曲信息，右侧大歌词区，底部控制条压缩为横向 Dock
+            // 横屏双栏：左侧封面与歌曲信息，右侧歌词区撑满整个中部高度，底部控制条压缩为横向 Dock
             val leftCol = UI.column(this).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
             }
             artColumn = leftCol
             leftCol.addView(artHost)
-            leftCol.addView(UI.gap(this, 14))
+            leftCol.addView(UI.gap(this, 12))
             leftCol.addView(titleRow, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             ))
             body.addView(leftCol)
-            body.addView(UI.hGap(this, 30))
-            lyricsView.layoutParams = LinearLayout.LayoutParams(0, lyricHeight, 1.6f)
+            body.addView(UI.hGap(this, 24))
+            lyricsView.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.75f)
             body.addView(lyricsView)
         } else {
             artColumn = null
             body.addView(artHost)
-            body.addView(UI.gap(this, 18))
+            body.addView(UI.gap(this, if (compact) 14 else 18))
             body.addView(titleRow)
-            body.addView(UI.gap(this, 10))
+            body.addView(UI.gap(this, if (compact) 8 else 10))
             lyricsView.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, lyricHeight)
             body.addView(lyricsView)
         }
@@ -551,18 +579,12 @@ class PlayerActivity : Activity(), PlayerController.Listener {
         lyricsOnly = on
         if (UI.isLandscape(this)) {
             val artCol = artColumn
-            val dm = resources.displayMetrics
             lyricsView.animate().cancel()
             if (on) {
-                // 横屏沉浸歌词：隐藏左侧封面栏，歌词占满整行并放大字号
+                // 横屏沉浸歌词：隐藏左侧封面栏，歌词继续撑满整个内容区
                 artCol?.visibility = View.GONE
                 lyricsView.animate().alpha(0f).setDuration(100L).withEndAction {
                     if (!lyricsOnly) return@withEndAction
-                    lyricsView.layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        (dm.heightPixels - UI.dp(200)).coerceAtLeast(UI.dp(150)),
-                    )
-                    lyricsView.requestLayout()
                     lyricsView.setLarge(true)
                     lyricsView.alpha = 0f
                     lyricsView.animate().alpha(1f).setDuration(300L).start()
@@ -570,8 +592,6 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             } else {
                 lyricsView.animate().alpha(0f).setDuration(100L).withEndAction {
                     if (lyricsOnly) return@withEndAction
-                    lyricsView.layoutParams = LinearLayout.LayoutParams(0, baseLyricHeight, 1.6f)
-                    lyricsView.requestLayout()
                     lyricsView.setLarge(false)
                     artCol?.visibility = View.VISIBLE
                     lyricsView.alpha = 0f
@@ -592,8 +612,13 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             }.start()
             lyricsView.animate().alpha(0f).setDuration(120L).withEndAction {
                 if (!lyricsOnly) return@withEndAction
+                val expanded = (
+                    resources.displayMetrics.heightPixels
+                        - UI.dp(portraitTopPad)
+                        - UI.dp(212)
+                    ).coerceAtLeast(UI.dp(240))
                 lyricsView.layoutParams = lyricsView.layoutParams.apply {
-                    height = maxOf(UI.dp(300), (resources.displayMetrics.heightPixels * 0.54f).toInt())
+                    height = expanded
                 }
                 lyricsView.requestLayout()
                 lyricsView.setLarge(true)
