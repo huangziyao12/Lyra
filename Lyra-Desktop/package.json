@@ -1,7 +1,7 @@
 {
   "name": "lyra-desktop",
   "productName": "Lyra",
-  "version": "2.6.22",
+  "version": "2.6.24",
   "description": "Lyra · 网易云音乐第三方桌面客户端（Windows）",
   "main": "src/main/main.js",
   "author": "Lyra",

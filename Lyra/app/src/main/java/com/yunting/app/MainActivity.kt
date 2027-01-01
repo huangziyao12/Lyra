@@ -40,6 +40,8 @@ class MainActivity : Activity(), PlayerController.Listener {
     }
 
     private lateinit var content: FrameLayout
+    /** 固定不滚动的环境背景，专门给滚动页里的液态玻璃卡片做折射源，避免随滚动拉伸变形。 */
+    private lateinit var glassBackdrop: View
     private lateinit var miniBar: AppGlassView
     private var navPanel: View? = null
     private val railItems = mutableListOf<Triple<View, IconView, TextView>>()
@@ -179,6 +181,13 @@ class MainActivity : Activity(), PlayerController.Listener {
     private fun buildRoot() {
         val land = UI.isLandscape(this)
         val root = FrameLayout(this).apply { background = C.ambientBackdrop(this@MainActivity) }
+        glassBackdrop = View(this).apply {
+            background = C.ambientBackdrop(this@MainActivity)
+        }
+        root.addView(glassBackdrop, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
         content = FrameLayout(this).apply {
             background = C.ambientBackdrop(this@MainActivity)
             if (land) setPadding(UI.dp(88), 0, 0, 0)
@@ -558,8 +567,10 @@ class MainActivity : Activity(), PlayerController.Listener {
     ): AppGlassView = AppGlassView(this).apply {
         cornerRadius = UI.dp(radiusDp).toFloat()
         material = GlassMaterial.REGULAR
-        backdropSource = content
-        enableDynamicBackground = true
+        // 指向固定背景层而不是会随 ScrollView 滚动的 content：
+        // 卡片只折射静态光晕底，滑动/回弹时不会把上一帧的滚动内容拉长变形
+        backdropSource = glassBackdrop
+        enableDynamicBackground = false
         enablePressEffect = false
         enableShadow = false
         enableEdgeHighlight = true
