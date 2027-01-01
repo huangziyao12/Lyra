@@ -558,6 +558,33 @@ object Downloads {
         }
     }
 
+    /** 清空应用内待下载队列（不影响已在系统下载器里的任务）。 */
+    fun clearPendingQueue() {
+        savePending(emptyList())
+    }
+
+    /** 只删除指定的一批下载记录（按当前分页筛选后的列表），未在列表里的任务保持不动。 */
+    fun removeRecords(
+        context: Context,
+        target: List<DownloadRecord>,
+        deleteFile: Boolean,
+        onDone: (Int) -> Unit,
+    ) {
+        val app = context.applicationContext
+        executor.execute {
+            val ids = target.map { it.id }.toSet()
+            val dm = app.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val statuses = statusMap(app)
+            target.forEach {
+                // 进行中/排队中的任务必须取消系统下载；已完成任务仅在勾选删除本地文件时才移除文件
+                val done = statuses[it.id]?.status == DownloadManager.STATUS_SUCCESSFUL
+                if (!done || deleteFile) runCatching { dm.remove(it.id) }
+            }
+            save(records().filterNot { it.id in ids })
+            main.post { onDone(target.size) }
+        }
+    }
+
     fun removeAll(context: Context, deleteFile: Boolean = true, onDone: (Int) -> Unit) {
         val app = context.applicationContext
         executor.execute {

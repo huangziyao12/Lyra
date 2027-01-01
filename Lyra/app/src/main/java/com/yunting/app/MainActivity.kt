@@ -2174,22 +2174,32 @@ class MainActivity : Activity(), PlayerController.Listener {
 
     private fun confirmDeleteAllDownloads() {
         val records = Downloads.records()
-        if (records.isEmpty()) {
-            UI.toast(this, "下载列表是空的")
+        val statusMap = Downloads.statusMap(this)
+        val onCurrentTab = downloadTab == 0
+        val target = records.filter { r ->
+            val done = statusMap[r.id]?.status == DownloadManager.STATUS_SUCCESSFUL
+            if (onCurrentTab) !done else done
+        }
+        val queued = if (onCurrentTab) Downloads.pendingCount() else 0
+        if (target.isEmpty() && queued == 0) {
+            UI.toast(this, if (onCurrentTab) "当前下载列表是空的" else "已下载列表是空的")
             return
         }
+        val tabName = if (onCurrentTab) "当前下载" else "已下载"
         GlassMenuSheet.show(
             this,
-            "全部删除",
+            "全部删除 · $tabName",
             listOf(
-                GlassMenuEntry("只删除记录", "保留 Download/云听 里的文件"),
-                GlassMenuEntry("同时删除本地文件", "共 ${records.size} 个下载"),
+                GlassMenuEntry("只删除记录", "保留 Download/云听 里的文件${if (queued > 0) "，同时清空排队 $queued 首" else ""}"),
+                GlassMenuEntry("同时删除本地文件", "只处理「$tabName」列表里的 ${target.size} 个下载"),
             ),
         ) { which ->
             val deleteFile = which == 1
-            Downloads.removeAll(this, deleteFile) { count ->
+            if (onCurrentTab) Downloads.clearPendingQueue()
+            Downloads.removeRecords(this, target, deleteFile) { count ->
                 Haptics.success()
-                UI.toast(this, "已删除 $count 个下载")
+                UI.toast(this, "已删除 $count 个$tabName")
+                downloadRenderSignature = ""
                 exitDownloadSelection()
             }
         }
