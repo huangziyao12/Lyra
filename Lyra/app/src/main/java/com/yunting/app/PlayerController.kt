@@ -72,6 +72,8 @@ object PlayerController {
     private val localSources = ConcurrentHashMap<Long, LocalSource>()
 
     private val queueList = ArrayList<Song>()
+    private val heartAddedIds = HashSet<Long>()
+    private var heartFetchingFor = 0L
     val queue: List<Song>
         get() = queueList
     var index: Int = -1
@@ -367,6 +369,7 @@ object PlayerController {
         localSources.putAll(localSourceMap)
         queueList.clear()
         queueList.addAll(songs)
+        heartAddedIds.clear()
         index = startIndex.coerceIn(0, queueList.lastIndex)
         notifyQueueChanged()
         saveSession(queueChanged = true)
@@ -623,17 +626,49 @@ object PlayerController {
         playMode = when (playMode) {
             "list" -> "single"
             "single" -> "shuffle"
+            "shuffle" -> "heart"
             else -> "list"
         }
         Store.playMode = playMode
         val label = when (playMode) {
             "single" -> "单曲循环"
             "shuffle" -> "随机播放"
+            "heart" -> "心动模式"
             else -> "列表循环"
         }
         message("播放模式：$label")
+        if (playMode == "heart") {
+            current?.let { prefetchHeartSongs(it) }
+            message("已开启心动模式，正在按当前歌曲匹配相似歌曲…")
+        }
         notifyState()
         return playMode
+    }
+
+    /** 心动模式：后台拉取与当前歌曲相似的歌，去重后追加到播放队列尾部。 */
+    private fun prefetchHeartSongs(song: Song) {
+        if (playMode != "heart") return
+        if (heartFetchingFor == song.id) return
+        heartFetchingFor = song.id
+        prefetchExecutor.execute {
+            val similar = runCatching { NeteaseApi.similarSongs(song.id, 20) }.getOrDefault(emptyList())
+            main.post {
+                if (heartFetchingFor == song.id) heartFetchingFor = 0L
+                if (playMode != "heart" || similar.isEmpty()) return@post
+                val existing = queueList.mapTo(HashSet()) { it.id }
+                var added = 0
+                for (s in similar) {
+                    if (s.id in existing || s.id in heartAddedIds) continue
+                    heartAddedIds.add(s.id)
+                    queueList.add(s)
+                    added++
+                }
+                if (added > 0) {
+                    notifyQueueChanged()
+                    saveSession(queueChanged = true)
+                }
+            }
+        }
     }
 
     private fun randomIndex(): Int {
@@ -687,6 +722,7 @@ object PlayerController {
         val nextIndex = if (playMode == "shuffle") {
             randomIndex()
         } else if (index >= queueList.lastIndex) {
+            if (playMode == "heart") return
             0
         } else {
             index + 1
@@ -763,6 +799,7 @@ object PlayerController {
         }
         loadArtwork(song)
         loadLyrics(song.id)
+        if (playMode == "heart") prefetchHeartSongs(song)
         PlaybackService.start(context)
         notifyTrack()
         notifyState()

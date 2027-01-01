@@ -394,6 +394,35 @@ object NeteaseApi {
         return out
     }
 
+    /** 心动模式：根据当前歌曲获取相似歌曲列表。 */
+    fun similarSongs(songId: Long, limit: Int = 20): List<Song> {
+        val out = ArrayList<Song>()
+        fun parse(json: JSONObject?): List<Song> {
+            if (json == null) return emptyList()
+            val arr = json.optJSONArray("songs") ?: return emptyList()
+            val list = ArrayList<Song>()
+            for (i in 0 until arr.length()) {
+                parseSong(arr.optJSONObject(i) ?: continue)?.let { list.add(it) }
+            }
+            return list
+        }
+        val direct = runCatching {
+            apiGet("/api/v1/discovery/simiSong", mapOf(
+                "songid" to songId.toString(),
+                "limit" to limit.toString(),
+                "offset" to "0",
+            ))
+        }.getOrNull()
+        out.addAll(parse(direct))
+        if (out.isEmpty()) {
+            val encrypted = runCatching {
+                weapi("/weapi/v1/discovery/simiSong", JSONObject().put("songid", songId).put("limit", limit).put("offset", 0))
+            }.getOrNull()
+            out.addAll(parse(encrypted))
+        }
+        return out
+    }
+
     fun recognize(audioFp: String, durationSeconds: Int): List<Song> {
         if (audioFp.isBlank()) return emptyList()
         val fp = URLEncoder.encode(audioFp, "UTF-8")

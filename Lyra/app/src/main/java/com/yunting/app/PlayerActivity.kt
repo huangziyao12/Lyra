@@ -664,6 +664,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private fun modeLabel(mode: String): String = when (mode) {
         "single" -> "单曲循环"
         "shuffle" -> "随机播放"
+        "heart" -> "心动模式"
         else -> "列表循环"
     }
 
@@ -696,6 +697,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
     private fun playModeIcon(mode: String): Icon = when (mode) {
         "single" -> Icon.REPEAT_ONE
         "shuffle" -> Icon.SHUFFLE
+        "heart" -> Icon.HEART_FILLED
         else -> Icon.REPEAT
     }
 
