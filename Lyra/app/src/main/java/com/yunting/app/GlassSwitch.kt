@@ -41,7 +41,7 @@ class GlassSwitch(context: Context) : FrameLayout(context) {
             dispersionStrength = 0.07f
             bevelWidth = (9 * density).toFloat()
             refractionHeight = (5 * density).toFloat()
-            saturation = 170f
+            saturation = 140f
             enableSensorHighlight = true
             enableAdaptiveTint = false
             overLight = !Theme.dark

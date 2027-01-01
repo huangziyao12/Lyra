@@ -280,7 +280,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             cornerRadius = UI.dp(15).toFloat()
             material = GlassMaterial.REGULAR
             backdropSource = upper
-            enableDynamicBackground = true
+            enableDynamicBackground = false
             enablePressEffect = false
             enableShadow = false
             enableEdgeHighlight = true
@@ -288,8 +288,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             dispersionStrength = 0.05f
             bevelWidth = UI.dp(8).toFloat()
             refractionHeight = UI.dp(4).toFloat()
-            blurAmount = 0.07f
-            saturation = 170f
+            blurAmount = 0.03f
+            saturation = 140f
             enableAdaptiveTint = false
             overLight = !Theme.dark
             setGlassTint(C.GLASS_TINT, 0.30f)
@@ -446,7 +446,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             cornerRadius = 999f
             material = GlassMaterial.REGULAR
             backdropSource = upper
-            enableDynamicBackground = true
+            enableDynamicBackground = false
             enablePressEffect = false
             enableShadow = false
             enableEdgeHighlight = true
@@ -454,7 +454,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             dispersionStrength = 0.05f
             bevelWidth = UI.dp(10).toFloat()
             refractionHeight = UI.dp(6).toFloat()
-            blurAmount = 0.08f
+            blurAmount = 0.03f
             enableAdaptiveTint = false
             overLight = false
             setGlassTint(C.RED, 0.72f)
@@ -713,7 +713,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             dispersionStrength = 0.06f
             bevelWidth = UI.dp(9).toFloat()
             refractionHeight = UI.dp(5).toFloat()
-            blurAmount = 0.08f
+            blurAmount = 0.03f
             enableAdaptiveTint = false
             overLight = !Theme.dark
             setGlassTint(C.GLASS_TINT, 0.28f)
@@ -971,7 +971,7 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             cornerRadius = UI.dp(28).toFloat()
             material = GlassMaterial.REGULAR
             backdropSource = upperView
-            enableDynamicBackground = true
+            enableDynamicBackground = false
             enablePressEffect = false
             enableShadow = false
             enableEdgeHighlight = true
@@ -980,8 +980,8 @@ class PlayerActivity : Activity(), PlayerController.Listener {
             bevelWidth = UI.dp(18).toFloat()
             refractionHeight = UI.dp(10).toFloat()
             refractionFalloff = 2.2f
-            blurAmount = 0.12f
-            saturation = 155f
+            blurAmount = 0.035f
+            saturation = 132f
             enableSensorHighlight = true
             enableAdaptiveTint = false
             overLight = !Theme.dark

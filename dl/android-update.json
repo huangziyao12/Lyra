@@ -1,0 +1,14 @@
+{
+  "version": "2.6.24",
+  "tag": "v2.6.24",
+  "name": "Lyra 2.6.24",
+  "notes": "修复首页上下滑动/回弹后液态玻璃卡片被拉长变形：玻璃卡片改折射固定在底层的静时光晕背景，不再折射会随 ScrollView 滚动的页面内容；去掉每帧强制重绘，由滚动事件按需刷新；含 2.6.23 更新渠道修复：强制蓝奏云时彻底绕过 GitHub，切换下载源立即断开在途检查连接，完善蓝奏云目录错误与下载校验",
+  "pageUrl": "https://github.com/huangziyao12/Lyra/releases/tag/v2.6.24",
+  "assetName": "Lyra-2.6.24.apk",
+  "size": 5090538,
+  "sha256": "b21bf6e9c5ae71c94ddd04a9b4b4e0ce549c2b0ccd56cae49afddda68b163783",
+  "urls": [
+    "https://ghproxy.net/https://github.com/huangziyao12/Lyra/releases/download/v2.6.24/Lyra-2.6.24.apk",
+    "https://gh-proxy.com/https://github.com/huangziyao12/Lyra/releases/download/v2.6.24/Lyra-2.6.24.apk"
+  ]
+}

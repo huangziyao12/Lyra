@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.SystemClock
@@ -16,6 +17,7 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.OverScroller
 import kotlin.math.abs
 import kotlin.math.max
@@ -32,6 +34,9 @@ class LyricsView(context: Context) : View(context) {
     private var contentHeight = 0
     private var scrollY = 0f
     private var animator: ValueAnimator? = null
+    private var focusAnimator: ValueAnimator? = null
+    /** 当前高亮行的平滑焦点位置，用于歌词放大/着色过渡 */
+    private var focus = -1f
     private var dragging = false
     private var downY = 0f
     private var lastY = 0f
@@ -148,6 +153,7 @@ class LyricsView(context: Context) : View(context) {
             if (blocks.isNotEmpty() && !dragging && scroller.isFinished && SystemClock.uptimeMillis() >= browseUntil) {
                 animateTo(idx)
             } else {
+                animateFocus(idx)
                 invalidate()
             }
         }
@@ -156,6 +162,7 @@ class LyricsView(context: Context) : View(context) {
     /** 自动跟随当前行：距离越远时间略长，缓出更平滑。 */
     private fun animateTo(index: Int) {
         val target = targetScroll(index)
+        animateFocus(index)
         if (abs(target - scrollY) < 1f) {
             scrollY = target
             invalidate()
@@ -164,12 +171,30 @@ class LyricsView(context: Context) : View(context) {
         animator?.cancel()
         cancelFling()
         val distanceRatio = abs(target - scrollY) / max(1f, height.toFloat())
-        val animDuration = (300L + (distanceRatio * 150f).toLong()).coerceIn(300L, 520L)
+        val animDuration = (280L + (distanceRatio * 260f).toLong()).coerceIn(280L, 560L)
         animator = ValueAnimator.ofFloat(scrollY, target).apply {
             duration = animDuration
-            interpolator = DecelerateInterpolator(1.5f)
+            // 接近 iOS 的平滑缓出曲线：起步轻快、落位柔和，向下翻行不再一顿一顿
+            interpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
             addUpdateListener {
                 scrollY = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    /** 高亮行切换时做短暂的焦点放大/着色过渡。 */
+    private fun animateFocus(index: Int) {
+        if (index < 0) { focus = -1f; return }
+        focusAnimator?.cancel()
+        val from = if (focus < 0f) index.toFloat() else focus
+        if (abs(from - index) > 6f) { focus = index.toFloat(); return }
+        focusAnimator = ValueAnimator.ofFloat(from, index.toFloat()).apply {
+            duration = 240L
+            interpolator = PathInterpolator(0.2f, 0.9f, 0.3f, 1f)
+            addUpdateListener {
+                focus = it.animatedValue as Float
                 invalidate()
             }
             start()
@@ -191,6 +216,8 @@ class LyricsView(context: Context) : View(context) {
     private fun stopMotion() {
         animator?.cancel()
         animator = null
+        focusAnimator?.cancel()
+        focusAnimator = null
         cancelFling()
         removeCallbacks(browseTimeout)
         browseUntil = 0L
@@ -327,6 +354,7 @@ class LyricsView(context: Context) : View(context) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
+        if (focus < 0f) focus = current.toFloat()
         if (blocks.isEmpty()) {
             textPaint.color = C.FAINT
             textPaint.textSize = dp(13f)
@@ -344,14 +372,26 @@ class LyricsView(context: Context) : View(context) {
             val block = blocks[i]
             val y = block.top - scrollY
             if (y + block.height < 0f || y > h) continue
-            val distance = abs(i - current)
+            val distance = abs(i - focus)
+            val focusAmount = (1f - distance.coerceIn(0f, 1f))
             val textColor = when {
-                i == current -> C.RED
-                distance == 1 -> C.LYRIC_NEAR
-                distance == 2 -> C.LYRIC_MID
+                distance < 0.5f -> blendColor(C.LYRIC_NEAR, C.RED, focusAmount * 2f)
+                distance < 1.5f -> blendColor(C.LYRIC_MID, C.LYRIC_NEAR, (1.5f - distance))
+                distance < 2.5f -> blendColor(C.LYRIC_FAR, C.LYRIC_MID, (2.5f - distance))
                 else -> C.LYRIC_FAR
             }
+            // 上下边缘柔和淡出，歌词进出视野不再生硬截断
+            val edge = dp(30f)
+            val alpha = (minOf(y + block.height, h - y) / edge).coerceIn(0f, 1f)
+            val scaleLine = 1f + 0.055f * focusAmount
+            val cx = w / 2f
+            val cy = y + block.height / 2f
             block.text.getPaint().color = textColor
+            block.text.getPaint().alpha = (255 * alpha).toInt().coerceIn(0, 255)
+            canvas.save()
+            canvas.translate(cx, cy)
+            canvas.scale(scaleLine, scaleLine)
+            canvas.translate(-cx, -cy)
             canvas.save()
             canvas.translate(x, y)
             block.text.draw(canvas)
@@ -359,13 +399,24 @@ class LyricsView(context: Context) : View(context) {
             val trans = block.translation
             if (trans != null) {
                 trans.getPaint().color = C.MUTED
+                trans.getPaint().alpha = ((if (i == current) 230 else 190) * alpha).toInt().coerceIn(0, 255)
                 canvas.save()
                 canvas.translate(x, y + block.text.height + dp(2f))
                 trans.draw(canvas)
                 canvas.restore()
             }
+            canvas.restore()
         }
         canvas.restore()
+    }
+
+    private fun blendColor(from: Int, to: Int, t: Float): Int {
+        val k = t.coerceIn(0f, 1f)
+        val a = (Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * k).toInt()
+        val r = (Color.red(from) + (Color.red(to) - Color.red(from)) * k).toInt()
+        val g = (Color.green(from) + (Color.green(to) - Color.green(from)) * k).toInt()
+        val b = (Color.blue(from) + (Color.blue(to) - Color.blue(from)) * k).toInt()
+        return Color.argb(a, r, g, b)
     }
 
     private fun dp(v: Float): Float = v * resources.displayMetrics.density

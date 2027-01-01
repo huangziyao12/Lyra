@@ -93,6 +93,11 @@ class MainActivity : Activity(), PlayerController.Listener {
     private var downloadPauseAllButton: TextView? = null
     private var downloadSelectionMode = false
     private var downloadConverting = false
+    /** 下载页分页：0 = 当前下载，1 = 已下载 */
+    private var downloadTab = 0
+    private var downloadTabCurrent: TextView? = null
+    private var downloadTabDone: TextView? = null
+    private var downloadRenderSignature = ""
     private val downloadSelected = linkedSetOf<Long>()
     private val downloadHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
@@ -265,8 +270,8 @@ class MainActivity : Activity(), PlayerController.Listener {
                 bevelWidth = UI.dp(12).toFloat()
                 refractionHeight = UI.dp(7).toFloat()
                 refractionFalloff = 2.2f
-                blurAmount = 0.12f
-                saturation = 150f
+                blurAmount = 0.04f
+                saturation = 132f
                 enableSensorHighlight = true
                 enableAdaptiveTint = false
                 setGlassTint(C.GLASS_TINT, 0.32f)
@@ -313,8 +318,8 @@ class MainActivity : Activity(), PlayerController.Listener {
             bevelWidth = UI.dp(12).toFloat()
             refractionHeight = UI.dp(7).toFloat()
             refractionFalloff = 2.2f
-            blurAmount = 0.12f
-            saturation = 150f
+            blurAmount = 0.04f
+            saturation = 132f
             enableAdaptiveTint = false
             overLight = !Theme.dark
             setGlassTint(C.GLASS_TINT, 0.32f)
@@ -369,7 +374,7 @@ class MainActivity : Activity(), PlayerController.Listener {
             bevelWidth = UI.dp(16).toFloat()
             refractionHeight = UI.dp(9).toFloat()
             refractionFalloff = 2.2f
-            blurAmount = 0.12f
+            blurAmount = 0.04f
             saturation = 145f
             enableSensorHighlight = true
             enableAdaptiveTint = false
@@ -481,8 +486,8 @@ class MainActivity : Activity(), PlayerController.Listener {
             bevelWidth = UI.dp(16).toFloat()
             refractionHeight = UI.dp(9).toFloat()
             refractionFalloff = 2.2f
-            blurAmount = 0.12f
-            saturation = 150f
+            blurAmount = 0.04f
+            saturation = 132f
             enableSensorHighlight = true
             enableAdaptiveTint = false
             overLight = !Theme.dark
@@ -579,8 +584,8 @@ class MainActivity : Activity(), PlayerController.Listener {
         bevelWidth = UI.dp(bevelDp).toFloat()
         refractionHeight = UI.dp(refractionDp).toFloat()
         refractionFalloff = 2.2f
-        blurAmount = 0.10f
-        saturation = 150f
+        blurAmount = 0.035f
+        saturation = 132f
         enableAdaptiveTint = false
         overLight = !Theme.dark
         setGlassTint(tintColor, tintAlpha)
@@ -2009,7 +2014,33 @@ class MainActivity : Activity(), PlayerController.Listener {
         downloadCount = UI.text(this, "", 11f, C.FAINT)
         header.addView(downloadCount)
         body.addView(header)
-        body.addView(UI.gap(this, 6))
+        body.addView(UI.gap(this, 8))
+        // 分页：当前下载 / 已下载
+        val tabs = UI.row(this).apply {
+            background = UI.round(C.SURFACE_2, 18)
+            setPadding(UI.dp(4), UI.dp(4), UI.dp(4), UI.dp(4))
+        }
+        fun makeTab(label: String, index: Int): TextView = UI.text(this, label, 13f, C.MUTED, true).apply {
+            gravity = Gravity.CENTER
+            isClickable = true
+            setOnClickListener {
+                if (downloadTab != index) {
+                    downloadTab = index
+                    downloadRenderSignature = ""
+                    Haptics.tap()
+                    renderDownloads()
+                }
+            }
+            layoutParams = LinearLayout.LayoutParams(0, UI.dp(38), 1f)
+        }
+        val tabCurrent = makeTab("当前下载", 0)
+        val tabDone = makeTab("已下载", 1)
+        downloadTabCurrent = tabCurrent
+        downloadTabDone = tabDone
+        tabs.addView(tabCurrent)
+        tabs.addView(tabDone)
+        body.addView(tabs)
+        body.addView(UI.gap(this, 8))
         val tools = UI.row(this)
         downloadPauseAllButton = smallAction("全部暂停") { togglePauseAllDownloads() }
         tools.addView(downloadPauseAllButton)
@@ -2087,6 +2118,7 @@ class MainActivity : Activity(), PlayerController.Listener {
         downloadSelectionMode = false
         downloadSelected.clear()
         downloadSelectionBar?.visibility = View.GONE
+        downloadRenderSignature = ""
         if (downloadHost != null) renderDownloads()
     }
 
@@ -2213,6 +2245,15 @@ class MainActivity : Activity(), PlayerController.Listener {
         val active = entries.filter { it.second?.status != DownloadManager.STATUS_SUCCESSFUL }
         val done = entries.filter { it.second?.status == DownloadManager.STATUS_SUCCESSFUL }
         downloadCount?.text = if (records.isEmpty()) "" else "${done.size} 首已完成"
+        // 分页样式
+        fun styleTab(tab: TextView?, label: String, selected: Boolean) {
+            tab ?: return
+            tab.text = label
+            tab.setTextColor(if (selected) C.RED else C.MUTED)
+            tab.background = UI.round(if (selected) C.SURFACE else Color.TRANSPARENT, 14)
+        }
+        styleTab(downloadTabCurrent, "当前下载 · ${active.size}", downloadTab == 0)
+        styleTab(downloadTabDone, "已下载 · ${done.size}", downloadTab == 1)
         val hasRunning = active.any { record ->
             !record.first.paused && (record.second?.status == DownloadManager.STATUS_RUNNING ||
                 record.second?.status == DownloadManager.STATUS_PENDING ||
@@ -2224,25 +2265,38 @@ class MainActivity : Activity(), PlayerController.Listener {
             hasPaused -> "全部开始"
             else -> "全部暂停"
         }
+        // 只有列表内容真的变化时才重建视图，避免下载很多时每 0.9 秒整页重建导致卡顿
+        val shown = if (downloadTab == 0) active else done
+        val sig = buildString {
+            append(downloadTab).append('|').append(downloadSelectionMode).append('|')
+            append(downloadSelected.size).append('|')
+            shown.forEach { (r, i) ->
+                append(r.id).append(':').append(r.paused).append(':')
+                    .append(i?.status).append(':').append(i?.progress).append(';')
+            }
+        }
+        if (sig == downloadRenderSignature) return
+        downloadRenderSignature = sig
         host.removeAllViews()
         if (records.isEmpty()) {
             host.addView(UI.empty(this, "还没有下载", "在歌曲或歌单里选择音质，下载后会出现在这里"))
             return
         }
-        host.addView(sectionTitle("正在下载 · ${active.size}"))
-        if (active.isEmpty()) {
-            host.addView(UI.text(this, "暂无进行中的下载", 11.5f, C.FAINT).apply {
-                setPadding(UI.dp(4), 0, 0, UI.dp(8))
-            })
-        } else {
-            active.forEach { (record, info) -> addDownloadRow(host, record, info) }
+        if (downloadTab == 0) {
+            if (active.isEmpty()) {
+                host.addView(UI.empty(this, "暂无进行中的下载", "点击上方「已下载」查看已完成的歌曲"))
+            } else {
+                active.forEach { (record, info) -> addDownloadRow(host, record, info) }
+            }
+            return
         }
-        host.addView(UI.gap(this, 12))
-        val doneHeader = UI.row(this)
-        doneHeader.addView(sectionTitle("已下载 · ${done.size}"), LinearLayout.LayoutParams(
-            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
-        ))
-        if (done.isNotEmpty()) {
+        if (done.isEmpty()) {
+            host.addView(UI.empty(this, "暂无已下载歌曲", "下载完成的歌曲会出现在这里"))
+        } else {
+            val doneHeader = UI.row(this)
+            doneHeader.addView(sectionTitle("已下载 · ${done.size}"), LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+            ))
             doneHeader.addView(UI.text(this, "播放全部", 11.5f, C.RED, true).apply {
                 setPadding(UI.dp(10), UI.dp(6), UI.dp(4), UI.dp(6))
                 isClickable = true
@@ -2251,13 +2305,7 @@ class MainActivity : Activity(), PlayerController.Listener {
                     playAllDownloaded()
                 }
             })
-        }
-        host.addView(doneHeader)
-        if (done.isEmpty()) {
-            host.addView(UI.text(this, "暂无已下载歌曲", 11.5f, C.FAINT).apply {
-                setPadding(UI.dp(4), 0, 0, UI.dp(8))
-            })
-        } else {
+            host.addView(doneHeader)
             done.forEach { (record, info) -> addDownloadRow(host, record, info) }
         }
     }

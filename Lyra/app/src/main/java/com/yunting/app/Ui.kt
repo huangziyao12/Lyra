@@ -253,8 +253,8 @@ object UI {
 
     fun statusBar(activity: Activity) {
         val window = activity.window
-        window.statusBarColor = C.BG
-        window.navigationBarColor = if (Theme.dark) C.BG else Color.WHITE
+        window.statusBarColor = C.BG_TOP
+        window.navigationBarColor = if (Theme.dark) C.BG_BOTTOM else 0xFFF0F0F5.toInt()
         @Suppress("DEPRECATION")
         val flags = if (Theme.dark) 0 else
             View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR

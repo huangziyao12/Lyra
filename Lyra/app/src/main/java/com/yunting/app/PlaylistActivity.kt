@@ -68,8 +68,8 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
         bevelWidth = UI.dp(12).toFloat()
         refractionHeight = UI.dp(7).toFloat()
         refractionFalloff = 2.2f
-        blurAmount = 0.10f
-        saturation = 150f
+        blurAmount = 0.035f
+        saturation = 132f
         enableAdaptiveTint = false
         overLight = !Theme.dark
         setGlassTint(C.GLASS_TINT, 0.24f)

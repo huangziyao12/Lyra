@@ -28,21 +28,26 @@ object GlassQualitySheet {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         ))
+        // 弹窗是独立窗口，不能折射 Activity 内容：在玻璃面板正下方放一层同尺寸的主题光晕作为折射源，
+        // 深色/浅色下都能呈现真正的液态玻璃，而不是退化成纯色块
+        val sheetBackdrop = View(activity).apply {
+            background = C.ambientBackdrop(activity)
+        }
         val panel = AppGlassView(activity).apply {
             cornerRadius = UI.dp(28).toFloat()
             material = com.example.liquidglass.GlassMaterial.REGULAR
-            backdropSource = activity.findViewById(android.R.id.content)
-            enableDynamicBackground = true
+            backdropSource = sheetBackdrop
+            enableDynamicBackground = false
             enablePressEffect = false
             enableShadow = false
             enableEdgeHighlight = true
             enableChromaticDispersion = true
-            dispersionStrength = 0.07f
+            dispersionStrength = 0.045f
             bevelWidth = UI.dp(18).toFloat()
             refractionHeight = UI.dp(10).toFloat()
             refractionFalloff = 2.2f
-            blurAmount = 0.12f
-            saturation = 155f
+            blurAmount = 0.035f
+            saturation = 132f
             enableSensorHighlight = true
             enableAdaptiveTint = false
             overLight = !Theme.dark
@@ -107,7 +112,7 @@ object GlassQualitySheet {
         } else {
             minOf(UI.dp(430), (dm.heightPixels * 0.68f).toInt())
         }
-        root.addView(panel, FrameLayout.LayoutParams(
+        val panelLp = FrameLayout.LayoutParams(
             if (land) minOf(dm.widthPixels - UI.dp(20), UI.dp(520)) else ViewGroup.LayoutParams.MATCH_PARENT,
             panelHeight,
             if (land) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.BOTTOM,
@@ -115,7 +120,9 @@ object GlassQualitySheet {
             leftMargin = UI.dp(10)
             rightMargin = UI.dp(10)
             bottomMargin = UI.dp(if (land) 8 else 10)
-        })
+        }
+        root.addView(sheetBackdrop, FrameLayout.LayoutParams(panelLp))
+        root.addView(panel, panelLp)
         dialog.setContentView(root)
         dialog.setCanceledOnTouchOutside(false)
         dialog.window?.apply {

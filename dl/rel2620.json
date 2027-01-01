@@ -1,0 +1,1 @@
+{"tag_name":"v2.6.20","target_commitish":"034774e","name":"Lyra 2.6.20","body":"手机端 2.6.20：\n- 移除「母带播放」设置，超清母带强制使用官方直链\n- 歌词区域上下加高，去掉当前行红色底衬阴影\n- 修复横屏歌词无法滑动、整页滚动导致播放控件扭曲的问题\n\n下载：Lyra-2.6.20.apk（Android 8.1+ / 32 位与 64 位）","draft":false,"prerelease":false}
