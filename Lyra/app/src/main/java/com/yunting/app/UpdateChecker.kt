@@ -48,7 +48,14 @@ import kotlin.random.Random
  *   - 某条连接 4 秒窗口低于 20KB/s 或读超时 6 秒立刻换源、用 Range 从断点续传；
  *   - 支持新版本附带 CDN 备用地址（清单 urls 字段）；结束时用 Release digest / 清单 sha256 校验。
  */
+class UpdateCancelledException : Exception("已取消更新")
+
 object UpdateChecker {
+    /** 用户点击「取消」后置为 true，下载循环在下一个数据块处立即中止。 */
+    @Volatile private var cancelRequested = false
+    private fun rethrowIfCancelled(e: Throwable) {
+        if (cancelRequested || e is UpdateCancelledException) throw UpdateCancelledException()
+    }
     private const val REPO = "huangziyao12/Lyra"
     private const val API_LIST_URL = "https://api.github.com/repos/$REPO/releases?per_page=30"
     private const val API_URL = "https://api.github.com/repos/$REPO/releases/latest"
@@ -403,21 +410,41 @@ object UpdateChecker {
     }
 
     private fun downloadAndInstall(activity: Activity, info: UpdateInfo) {
+        cancelRequested = false
         val progress = UI.dialogBuilder(activity)
             .setTitle("正在下载 v${info.version}")
             .setMessage("正在连接最快的下载节点…")
+            .setNegativeButton("取消下载", null)
             .setCancelable(false)
             .create()
+        progress.setOnShowListener {
+            runCatching {
+                progress.getButton(AlertDialog.BUTTON_NEGATIVE)?.setOnClickListener {
+                    if (!cancelRequested) {
+                        cancelRequested = true
+                        runCatching { progress.setMessage("正在取消下载…") }
+                    }
+                }
+            }
+        }
         progress.show()
         worker.execute {
             val result = runCatching {
                 downloadApk(activity, info) { text ->
+                    if (cancelRequested) throw UpdateCancelledException()
                     main.post { if (!activity.isFinishing) runCatching { progress.setMessage(text) } }
                 }
             }
             main.post {
+                val cancelled = result.exceptionOrNull() is UpdateCancelledException || cancelRequested
+                if (cancelled) cleanupPartial(activity, info.version)
+                cancelRequested = false
                 if (activity.isFinishing) return@post
                 runCatching { progress.dismiss() }
+                if (cancelled) {
+                    toast(activity, "已取消更新")
+                    return@post
+                }
                 result.onSuccess { file ->
                     if (Store.thirdPartyInstaller) shareApk(activity, file)
                     else install(activity, file)
@@ -428,9 +455,21 @@ object UpdateChecker {
         }
     }
 
+    /** 取消下载后清理未完成的 .part 临时文件，保留已校验完成的旧安装包。 */
+    private fun cleanupPartial(context: Context, version: String) {
+        for (t in updateTargets(context, version)) {
+            runCatching { File(t.parentFile, t.name + ".part").delete() }
+        }
+        runCatching {
+            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), Downloads.DIR)
+            dir.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() }
+        }
+    }
+
     /* ------------------------------ 下载 ------------------------------ */
 
     private fun downloadApk(context: Context, info: UpdateInfo, onProgress: (String) -> Unit): File {
+        if (cancelRequested) throw UpdateCancelledException()
         val targets = updateTargets(context, info.version)
         for (file in targets) {
             if (isValidUpdate(context, file, info)) return file
@@ -447,6 +486,7 @@ object UpdateChecker {
                     if (!isValidUpdate(context, target, info)) error("安装包校验失败（包名或版本号不匹配）")
                     return target
                 } catch (e: Exception) {
+                    rethrowIfCancelled(e)
                     lanzouError = e
                     runCatching { File(target.parentFile, target.name + ".part").delete() }
                     runCatching { if (target.exists()) target.delete() }
@@ -457,6 +497,7 @@ object UpdateChecker {
 
         // GitHub Releases + 镜像加速（6 连接并发分段，按速度加权选源）
         val sources = pickSources(buildSources(info))
+        if (cancelRequested) throw UpdateCancelledException()
         var lastError: Exception? = null
         for (target in targets) {
             try {
@@ -465,6 +506,7 @@ object UpdateChecker {
                 if (!isValidUpdate(context, target, info)) error("安装包校验失败（包名或版本号不匹配）")
                 return target
             } catch (e: Exception) {
+                rethrowIfCancelled(e)
                 lastError = e
                 runCatching { File(target.parentFile, target.name + ".part").delete() }
                 runCatching { if (target.exists()) target.delete() }
@@ -480,6 +522,7 @@ object UpdateChecker {
                     if (!isValidUpdate(context, target, info)) error("安装包校验失败（包名或版本号不匹配）")
                     return target
                 } catch (e: Exception) {
+                    rethrowIfCancelled(e)
                     runCatching { File(target.parentFile, target.name + ".part").delete() }
                     runCatching { if (target.exists()) target.delete() }
                 }
@@ -499,7 +542,8 @@ object UpdateChecker {
         val part = File(target.parentFile, target.name + ".part")
         if (part.exists()) part.delete()
         onProgress("正在连接蓝奏云…")
-        LanzouUpdater.download(entry, part, info.size) { pos, speed, total, note ->
+        LanzouUpdater.download(entry, part, info.size, isCancelled = { cancelRequested }) { pos, speed, total, note ->
+            if (cancelRequested) throw UpdateCancelledException()
             if (total > 0) {
                 val pct = (pos * 100 / total).coerceAtMost(99L)
                 onProgress("${note}下载\n$pct%  ${fmtBytes(pos)} / ${fmtBytes(total)}  ${fmtBytes(speed)}/s")
@@ -523,6 +567,7 @@ object UpdateChecker {
                 verifyAndCommit(info, part, target)
                 return
             } catch (e: Exception) {
+                rethrowIfCancelled(e)
                 lastErr = e
                 runCatching { if (part.exists()) part.delete() }
             }
@@ -539,26 +584,19 @@ object UpdateChecker {
         @Synchronized
         fun pick(): Int {
             val now = System.currentTimeMillis()
-            var total = 0.0
-            val weights = DoubleArray(scores.size)
+            // 只用当前最快（top）的那个可用源：按分数取最大，不再随机分摊到所有镜像，
+            // 只有最快的源失败/过慢被降权冷却后才轮到下一个源
+            var best = -1
             for (i in scores.indices) {
-                val w = if (blockedUntil[i] <= now) scores[i].pow(1.3) else 0.0
-                weights[i] = w
-                total += w
+                if (blockedUntil[i] > now) continue
+                if (best < 0 || scores[i] > scores[best]) best = i
             }
-            if (total <= 0.0) {
-                // 全部在冷却：放行分数最高的源
-                var best = 0
-                for (i in scores.indices) if (scores[i] > scores[best]) best = i
-                blockedUntil[best] = 0L
-                return best
-            }
-            var r = Random.nextDouble() * total
-            for (i in weights.indices) {
-                r -= weights[i]
-                if (r <= 0.0) return i
-            }
-            return scores.indices.maxByOrNull { scores[it] } ?: 0
+            if (best >= 0) return best
+            // 全部在冷却：放行分数最高的源
+            best = 0
+            for (i in scores.indices) if (scores[i] > scores[best]) best = i
+            blockedUntil[best] = 0L
+            return best
         }
 
         @Synchronized
@@ -614,6 +652,10 @@ object UpdateChecker {
         }
         val task = Runnable {
             while (!failed.get()) {
+                if (cancelRequested) {
+                    if (failed.compareAndSet(false, true)) firstErr.set(UpdateCancelledException())
+                    return@Runnable
+                }
                 val idx = cursor.getAndIncrement()
                 if (idx >= chunks.size) return@Runnable
                 val chunk = chunks[idx]
@@ -623,6 +665,7 @@ object UpdateChecker {
                     var lastErr: Throwable? = null
                     while (chunk[0] + chunk[2] < chunk[1] && tries < maxTries) {
                         if (failed.get()) return@Runnable
+                        if (cancelRequested) throw UpdateCancelledException()
                         val si = board.pick()
                         val src = ranged[si]
                         val from = chunk[0] + chunk[2]
@@ -641,6 +684,7 @@ object UpdateChecker {
                             val dt = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
                             board.reward(si, (chunk[2] - before) * 1000.0 / dt)
                         } catch (e: Throwable) {
+                            rethrowIfCancelled(e)
                             lastErr = e
                             if (chunk[2] > before) {
                                 // 中途断流：已收到的部分有效，按实际速率降权后换源续传
@@ -697,6 +741,7 @@ object UpdateChecker {
             conn.inputStream.use { input ->
                 val buf = ByteArray(64 * 1024)
                 while (pos <= end) {
+                    if (cancelRequested) throw UpdateCancelledException()
                     val want = min(buf.size.toLong(), end + 1 - pos).toInt()
                     val n = input.read(buf, 0, want)
                     if (n < 0) break
@@ -736,9 +781,11 @@ object UpdateChecker {
         var winTime = System.currentTimeMillis()
         val ordered = sources.filter { it.ok } + sources.filter { !it.ok }
         for (src in ordered) {
+            if (cancelRequested) throw UpdateCancelledException()
             var tries = 0
             while (tries < 2) {
                 tries++
+                if (cancelRequested) throw UpdateCancelledException()
                 var conn: HttpURLConnection? = null
                 try {
                     val have = if (part.exists()) part.length() else 0L
@@ -753,6 +800,7 @@ object UpdateChecker {
                         conn.inputStream.use { input ->
                             val buf = ByteArray(64 * 1024)
                             while (true) {
+                                if (cancelRequested) throw UpdateCancelledException()
                                 val n = input.read(buf)
                                 if (n < 0) break
                                 out.write(buf, 0, n)
@@ -772,6 +820,7 @@ object UpdateChecker {
                     if (total > 0 && pos < total) error("下载不完整")
                     return
                 } catch (e: Throwable) {
+                    rethrowIfCancelled(e)
                     lastErr = e
                 } finally {
                     runCatching { conn?.disconnect() }
@@ -782,6 +831,7 @@ object UpdateChecker {
     }
 
     private fun verifyAndCommit(info: UpdateInfo, part: File, target: File) {
+        if (cancelRequested) throw UpdateCancelledException()
         if (!part.isFile) error("安装包未写入")
         if (info.size > 0 && part.length() != info.size) error("安装包大小不匹配")
         if (info.sha256.isNotBlank() && !sha256(part).equals(info.sha256, ignoreCase = true)) {

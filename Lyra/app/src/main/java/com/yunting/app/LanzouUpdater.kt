@@ -190,6 +190,7 @@ object LanzouUpdater {
         entry: FileEntry,
         part: File,
         knownTotal: Long,
+        isCancelled: () -> Boolean = { false },
         onProgress: (pos: Long, speed: Long, total: Long, note: String) -> Unit,
     ) {
         val session = Session()
@@ -199,6 +200,7 @@ object LanzouUpdater {
         var lastAttemptErr: Throwable? = null
         // 蓝奏云直链偶尔返回 arg1 反爬页，统一在 openStream 里自动解 Cookie 重试
         for (attempt in 0 until 3) {
+            if (isCancelled()) throw UpdateCancelledException()
             var resp: DownloadResp? = null
             try {
                 resp = openFollowing(session, direct, referer = filePageUrl, accept = "*/*", readMs = 60_000)
@@ -212,6 +214,7 @@ object LanzouUpdater {
                     resp.input.use { input ->
                         val buf = ByteArray(64 * 1024)
                         while (true) {
+                            if (isCancelled()) throw UpdateCancelledException()
                             val n = input.read(buf)
                             if (n < 0) break
                             out.write(buf, 0, n)
@@ -238,6 +241,7 @@ object LanzouUpdater {
                 onProgress(pos, 0L, knownTotal, "蓝奏云")
                 return
             } catch (e: Throwable) {
+                if (e is UpdateCancelledException || isCancelled()) throw UpdateCancelledException()
                 lastAttemptErr = e
                 runCatching { if (part.exists()) part.delete() }
             } finally {
