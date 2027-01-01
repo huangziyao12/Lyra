@@ -99,6 +99,9 @@ class MainActivity : Activity(), PlayerController.Listener {
     private var downloadTabDone: TextView? = null
     private var downloadPage = 0
     private var downloadRenderSignature = ""
+    private var downloadScroll: ScrollView? = null
+    private var downloadTopPager: LinearLayout? = null
+    private var downloadBottomPager: LinearLayout? = null
     private val downloadSelected = linkedSetOf<Long>()
     private val downloadHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
@@ -2054,13 +2057,66 @@ class MainActivity : Activity(), PlayerController.Listener {
         tools.addView(smallAction("全部删除") { confirmDeleteAllDownloads() })
         body.addView(tools)
         body.addView(UI.gap(this, 4))
+        // 分页条置顶常驻，上一页 / 页码 / 下一页始终可见，不必滑到列表底部
+        val topPager = UI.column(this)
+        downloadTopPager = topPager
+        body.addView(topPager)
         downloadSelectionBar = buildDownloadSelectionBar()
         downloadSelectionBar?.visibility = View.GONE
         body.addView(downloadSelectionBar)
         downloadHost = UI.column(this)
         body.addView(downloadHost)
+        val bottomPager = UI.column(this)
+        downloadBottomPager = bottomPager
+        body.addView(bottomPager)
+        downloadScroll = scroll
         scroll.addView(body)
         return scroll
+    }
+
+    /** 切换下载列表页码：重建当前页并回到列表顶部。 */
+    private fun goDownloadPage(target: Int) {
+        if (target == downloadPage || target < 0) return
+        downloadPage = target
+        downloadRenderSignature = ""
+        Haptics.tap()
+        renderDownloads()
+        downloadScroll?.smoothScrollTo(0, 0)
+    }
+
+    /** 填充分页条：上一页 · 当前页码/总页数 · 下一页。 */
+    private fun fillDownloadPager(container: LinearLayout?, page: Int, totalPages: Int, total: Int, tabName: String) {
+        container ?: return
+        container.removeAllViews()
+        if (total == 0) return
+        val pager = UI.row(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = UI.round(C.SURFACE_2, 14)
+            setPadding(UI.dp(4), UI.dp(3), UI.dp(4), UI.dp(3))
+        }
+        val prev = UI.text(this, "‹ 上一页", 12.5f, if (page > 0) C.RED else C.FAINT, true).apply {
+            gravity = Gravity.CENTER
+            isClickable = page > 0
+            setOnClickListener { if (page > 0) goDownloadPage(page - 1) }
+            layoutParams = LinearLayout.LayoutParams(0, UI.dp(36), 1f)
+        }
+        val info = UI.text(this, "第 ${page + 1} / $totalPages 页 · $tabName ${total} 条", 11.5f, C.MUTED, true).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, UI.dp(36), 1.7f)
+        }
+        val next = UI.text(this, "下一页 ›", 12.5f, if (page < totalPages - 1) C.RED else C.FAINT, true).apply {
+            gravity = Gravity.CENTER
+            isClickable = page < totalPages - 1
+            setOnClickListener { if (page < totalPages - 1) goDownloadPage(page + 1) }
+            layoutParams = LinearLayout.LayoutParams(0, UI.dp(36), 1f)
+        }
+        pager.addView(prev)
+        pager.addView(info)
+        pager.addView(next)
+        container.addView(pager, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = UI.dp(4); bottomMargin = UI.dp(4) })
     }
 
     private fun buildDownloadSelectionBar(): LinearLayout {
@@ -2304,6 +2360,8 @@ class MainActivity : Activity(), PlayerController.Listener {
         if (sig == downloadRenderSignature) return
         downloadRenderSignature = sig
         host.removeAllViews()
+        downloadTopPager?.removeAllViews()
+        downloadBottomPager?.removeAllViews()
         if (records.isEmpty()) {
             host.addView(UI.empty(this, "还没有下载", "在歌曲或歌单里选择音质，下载后会出现在这里"))
             return
@@ -2332,47 +2390,11 @@ class MainActivity : Activity(), PlayerController.Listener {
             })
             host.addView(doneHeader)
         }
+        // 顶部与底部各一条分页条：始终显示「上一页 / 第 x / y 页 / 下一页」
+        val tabName = if (downloadTab == 0) "当前下载" else "已下载"
+        fillDownloadPager(downloadTopPager, downloadPage, totalPages, shown.size, tabName)
         pageItems.forEach { (record, info) -> addDownloadRow(host, record, info) }
-        if (totalPages > 1) {
-            val pager = UI.row(this).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, UI.dp(4), 0, UI.dp(8))
-            }
-            val prev = UI.text(this, "上一页", 12f, if (downloadPage > 0) C.RED else C.FAINT, true).apply {
-                gravity = Gravity.CENTER
-                isClickable = downloadPage > 0
-                setOnClickListener {
-                    if (downloadPage > 0) {
-                        downloadPage--
-                        downloadRenderSignature = ""
-                        Haptics.tap()
-                        renderDownloads()
-                    }
-                }
-                layoutParams = LinearLayout.LayoutParams(0, UI.dp(38), 1f)
-            }
-            val info = UI.text(this, "第 ${downloadPage + 1} / $totalPages 页 · 共 ${shown.size} 条", 11.5f, C.MUTED).apply {
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(0, UI.dp(38), 1.6f)
-            }
-            val next = UI.text(this, "下一页", 12f, if (downloadPage < totalPages - 1) C.RED else C.FAINT, true).apply {
-                gravity = Gravity.CENTER
-                isClickable = downloadPage < totalPages - 1
-                setOnClickListener {
-                    if (downloadPage < totalPages - 1) {
-                        downloadPage++
-                        downloadRenderSignature = ""
-                        Haptics.tap()
-                        renderDownloads()
-                    }
-                }
-                layoutParams = LinearLayout.LayoutParams(0, UI.dp(38), 1f)
-            }
-            pager.addView(prev)
-            pager.addView(info)
-            pager.addView(next)
-            host.addView(pager)
-        }
+        fillDownloadPager(downloadBottomPager, downloadPage, totalPages, shown.size, tabName)
     }
 
     private fun sectionTitle(text: String): TextView =
