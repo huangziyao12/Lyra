@@ -38,6 +38,9 @@ data class DownloadInfo(
     val status: Int,
     val progress: Int,
     val mime: String,
+    val bytesDownloaded: Long = 0L,
+    val totalBytes: Long = 0L,
+    val speedBps: Long = 0L,
 )
 
 object Downloads {
@@ -50,6 +53,35 @@ object Downloads {
     private var pumpRunning = false
     private var pumpContext: Context? = null
     private val pumpRunnable = Runnable { pumpContext?.let { pumpQueue(it) } }
+
+    // ---------------- 实时下载速度 ----------------
+    private data class SpeedSample(val bytes: Long, val at: Long, val bps: Long)
+    private val speedLock = Any()
+    private val speedSamples = HashMap<Long, SpeedSample>()
+    /** 所有正在下载任务的总速度（字节/秒），由 statusMap 每次采样后更新。 */
+    @Volatile var totalSpeedBps: Long = 0L
+        private set
+
+    private fun sampleSpeedLocked(id: Long, sofar: Long, now: Long): Long {
+        val prev = speedSamples[id]
+        if (prev == null || sofar < prev.bytes) {
+            speedSamples[id] = SpeedSample(sofar, now, 0L)
+            return 0L
+        }
+        val dt = now - prev.at
+        if (dt < 400L) return prev.bps
+        val inst = ((sofar - prev.bytes).toDouble() * 1000.0 / dt).toLong().coerceAtLeast(0L)
+        val smooth = if (prev.bps > 0L) ((prev.bps * 0.5) + (inst * 0.5)).toLong() else inst
+        speedSamples[id] = SpeedSample(sofar, now, smooth)
+        return smooth
+    }
+
+    fun formatSpeed(bps: Long): String = when {
+        bps >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB/s", bps / 1048576.0)
+        bps >= 1024L -> String.format(java.util.Locale.US, "%.0f KB/s", bps / 1024.0)
+        bps > 0L -> "$bps B/s"
+        else -> ""
+    }
 
     fun init(context: Context) {
         val app = context.applicationContext
@@ -127,6 +159,7 @@ object Downloads {
                     val queue = pendingQueue()
                     val extras = activeList.drop(MAX_ACTIVE).sortedByDescending { it.createdAt }
                     for (r in extras) {
+                        MultiDownloader.cancel(r.id)
                         runCatching { dm.remove(r.id) }
                         removeRecord(r.id)
                         val song = Song(
@@ -196,17 +229,8 @@ object Downloads {
             "m4a" -> "audio/mp4"
             else -> "audio/mpeg"
         }
-        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        val request = DownloadManager.Request(Uri.parse(info.url)).apply {
-            setTitle(song.name)
-            setDescription("${song.artists} · ${qualityLabel(info.level)} · Lyra")
-            setMimeType(mime)
-            setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "$DIR/$fileName")
-            setAllowedOverMetered(true)
-            setAllowedOverRoaming(true)
-        }
-        val id = dm.enqueue(request)
+        // 改用应用内多线程分块下载器（每任务最多 4 条 Range 连接并行）
+        val id = nextCustomId.incrementAndGet()
         val record = DownloadRecord(
             id = id,
             songId = song.id,
@@ -219,8 +243,11 @@ object Downloads {
             createdAt = System.currentTimeMillis(),
         )
         addRecord(record)
+        MultiDownloader.start(context, record, info.url, mime)
         return record
     }
+
+    private val nextCustomId = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis() shl 10)
 
     fun download(context: Context, song: Song, qualityKey: String, skipExisting: Boolean = true) {
         val app = context.applicationContext
@@ -283,21 +310,57 @@ object Downloads {
 
     fun status(context: Context, id: Long): DownloadInfo? {
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        val cursor = dm.query(DownloadManager.Query().setFilterById(id)) ?: return null
-        return try {
-            if (!cursor.moveToFirst()) return null
-            val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-            val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
-            val sofar = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
-            val mime = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE)).orEmpty()
-            val progress = if (status == DownloadManager.STATUS_SUCCESSFUL) 100 else {
-                if (total > 0) ((sofar * 100L) / total).toInt().coerceIn(0, 100) else 0
+        val fromDm = runCatching {
+            val cursor = dm.query(DownloadManager.Query().setFilterById(id)) ?: return@runCatching null
+            try {
+                if (!cursor.moveToFirst()) return@runCatching null
+                val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                val sofar = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                val mime = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE)).orEmpty()
+                val progress = if (status == DownloadManager.STATUS_SUCCESSFUL) 100 else {
+                    if (total > 0) ((sofar * 100L) / total).toInt().coerceIn(0, 100) else 0
+                }
+                DownloadInfo(status, progress, mime, sofar, total, 0L)
+            } finally {
+                cursor.close()
             }
-            DownloadInfo(status, progress, mime)
-        } catch (_: Exception) {
-            null
-        } finally {
-            cursor.close()
+        }.getOrNull()
+        if (fromDm != null) return fromDm
+        val snap = MultiDownloader.snapshot()[id]
+        if (snap != null) return snap
+        val rec = records().firstOrNull { it.id == id } ?: return null
+        if (rec.paused) return DownloadInfo(DownloadManager.STATUS_PAUSED, 0, "")
+        val f = localFile(context, rec.file)
+        if (f != null) return DownloadInfo(DownloadManager.STATUS_SUCCESSFUL, 100, "", f.length(), f.length(), 0L)
+        return null
+    }
+
+    /** 先找系统 Download/云听，再找应用专属目录里尚未发布成功的正式文件。 */
+    private fun localFile(context: Context, fileName: String): File? {
+        val pub = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            "$DIR/$fileName",
+        )
+        if (pub.isFile && pub.length() > 0L) return pub
+        val base = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+        val app = File(base, "$DIR/$fileName")
+        if (app.isFile && app.length() > 0L) return app
+        return null
+    }
+
+    private fun deleteLocalFiles(context: Context, fileName: String) {
+        runCatching {
+            val pub = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "$DIR/$fileName",
+            )
+            if (pub.exists()) pub.delete()
+        }
+        runCatching {
+            val base = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+            File(base, "$DIR/$fileName").delete()
+            File(base, "$DIR/$fileName.part").delete()
         }
     }
 
@@ -305,27 +368,61 @@ object Downloads {
     fun statusMap(context: Context): Map<Long, DownloadInfo> {
         val out = HashMap<Long, DownloadInfo>()
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        val cursor = runCatching { dm.query(DownloadManager.Query()) }.getOrNull() ?: return out
-        try {
-            val idCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)
-            val statusCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
-            val totalCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
-            val sofarCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
-            val mimeCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE)
-            while (cursor.moveToNext()) {
-                val id = cursor.getLong(idCol)
-                val status = cursor.getInt(statusCol)
-                val total = cursor.getLong(totalCol)
-                val sofar = cursor.getLong(sofarCol)
-                val mime = cursor.getString(mimeCol).orEmpty()
-                val progress = if (status == DownloadManager.STATUS_SUCCESSFUL) 100 else {
-                    if (total > 0) ((sofar * 100L) / total).toInt().coerceIn(0, 100) else 0
+        val cursor = runCatching { dm.query(DownloadManager.Query()) }.getOrNull()
+        if (cursor != null) {
+            try {
+                val idCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)
+                val statusCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
+                val totalCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                val sofarCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                val mimeCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE)
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idCol)
+                    val status = cursor.getInt(statusCol)
+                    val total = cursor.getLong(totalCol)
+                    val sofar = cursor.getLong(sofarCol)
+                    val mime = cursor.getString(mimeCol).orEmpty()
+                    val progress = if (status == DownloadManager.STATUS_SUCCESSFUL) 100 else {
+                        if (total > 0) ((sofar * 100L) / total).toInt().coerceIn(0, 100) else 0
+                    }
+                    out[id] = DownloadInfo(status, progress, mime, sofar, total, 0L)
                 }
-                out[id] = DownloadInfo(status, progress, mime)
+            } catch (_: Exception) {
+            } finally {
+                cursor.close()
             }
-        } catch (_: Exception) {
-        } finally {
-            cursor.close()
+        }
+        // 合并应用内多线程下载器的任务与失败标记
+        MultiDownloader.snapshot().forEach { (id, info) -> out[id] = info }
+        // 自定义下载器已完成的任务：文件已在本地即为成功；暂停但没有系统任务的状态标为已暂停
+        for (r in records()) {
+            if (out.containsKey(r.id)) continue
+            if (r.paused) {
+                out[r.id] = DownloadInfo(DownloadManager.STATUS_PAUSED, 0, "")
+                continue
+            }
+            val f = localFile(context, r.file)
+            if (f != null) {
+                out[r.id] = DownloadInfo(DownloadManager.STATUS_SUCCESSFUL, 100, "", f.length(), f.length(), 0L)
+            }
+        }
+        val now = System.currentTimeMillis()
+        var totalSpeed = 0L
+        val running = HashSet<Long>()
+        val updates = ArrayList<Pair<Long, DownloadInfo>>()
+        for ((id, info) in out) {
+            if (info.status == DownloadManager.STATUS_RUNNING) {
+                running.add(id)
+                val sp = synchronized(speedLock) {
+                    sampleSpeedLocked(id, info.bytesDownloaded, now).also { totalSpeed += it }
+                }
+                if (sp != info.speedBps) updates.add(id to info.copy(speedBps = sp))
+            }
+        }
+        updates.forEach { out[it.first] = it.second }
+        synchronized(speedLock) {
+            speedSamples.keys.retainAll(running)
+            totalSpeedBps = totalSpeed
         }
         return out
     }
@@ -334,8 +431,9 @@ object Downloads {
     fun playable(context: Context): List<DownloadedSong> {
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val out = ArrayList<DownloadedSong>()
+        val statuses = statusMap(context)
         for (record in records()) {
-            val info = status(context, record.id) ?: continue
+            val info = statuses[record.id] ?: continue
             if (info.status != DownloadManager.STATUS_SUCCESSFUL) continue
             val uri = playableUri(context, record, dm) ?: continue
             val id = if (record.songId > 0L) record.songId else -record.id
@@ -361,11 +459,7 @@ object Downloads {
 
     /** 8.x 的 MediaPlayer 对 content:// 下载 URI 常认不出 FLAC，优先用真实文件路径。 */
     private fun playableUri(context: Context, record: DownloadRecord, dm: DownloadManager): Uri? {
-        val file = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "$DIR/${record.file}",
-        )
-        if (file.isFile && file.canRead()) return Uri.fromFile(file)
+        localFile(context, record.file)?.let { return Uri.fromFile(it) }
         return runCatching { dm.getUriForDownloadedFile(record.id) }.getOrNull()
     }
 
@@ -396,8 +490,14 @@ object Downloads {
 
     fun open(context: Context, id: Long): Boolean {
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        val uri = dm.getUriForDownloadedFile(id) ?: return false
-        val mime = dm.getMimeTypeForDownloadedFile(id) ?: "audio/*"
+        val rec = records().firstOrNull { it.id == id }
+        val local = rec?.let { localFile(context, it.file) }
+        val uri = local?.let { Uri.fromFile(it) } ?: dm.getUriForDownloadedFile(id) ?: return false
+        val mime = dm.getMimeTypeForDownloadedFile(id) ?: when (rec?.file?.substringAfterLast('.')?.lowercase()) {
+            "flac" -> "audio/flac"
+            "m4a" -> "audio/mp4"
+            else -> "audio/*"
+        }
         return try {
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, mime)
@@ -417,7 +517,9 @@ object Downloads {
                 (it.songId <= 0L && it.name == song.name && it.artists == song.artists)
         }
         for (record in matches) {
+            MultiDownloader.cancel(record.id)
             runCatching { dm.remove(record.id) }
+            deleteLocalFiles(context, record.file)
             removeRecord(record.id)
         }
     }
@@ -523,6 +625,7 @@ object Downloads {
                 val info = status(app, record.id) ?: continue
                 if (info.status == DownloadManager.STATUS_SUCCESSFUL) continue
                 val dm = app.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                MultiDownloader.cancel(record.id)
                 runCatching { dm.remove(record.id) }
                 updateRecord(record.copy(paused = true))
                 count++
@@ -576,9 +679,11 @@ object Downloads {
             val dm = app.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val statuses = statusMap(app)
             target.forEach {
-                // 进行中/排队中的任务必须取消系统下载；已完成任务仅在勾选删除本地文件时才移除文件
+                // 进行中/排队中的任务必须取消下载；已完成任务仅在勾选删除本地文件时才移除文件
                 val done = statuses[it.id]?.status == DownloadManager.STATUS_SUCCESSFUL
+                MultiDownloader.cancel(it.id)
                 if (!done || deleteFile) runCatching { dm.remove(it.id) }
+                if (deleteFile) deleteLocalFiles(app, it.file)
             }
             save(records().filterNot { it.id in ids })
             main.post { onDone(target.size) }
@@ -591,7 +696,13 @@ object Downloads {
             val list = records()
             val dm = app.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             list.forEach {
-                if (deleteFile) runCatching { dm.remove(it.id) }
+                MultiDownloader.cancel(it.id)
+                if (deleteFile) {
+                    runCatching { dm.remove(it.id) }
+                    deleteLocalFiles(app, it.file)
+                } else {
+                    runCatching { dm.remove(it.id) }
+                }
             }
             save(emptyList())
             main.post { onDone(list.size) }
@@ -603,6 +714,7 @@ object Downloads {
         val app = context.applicationContext
         executor.execute {
             val dm = app.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            MultiDownloader.cancel(record.id)
             runCatching { dm.remove(record.id) }
             removeRecord(record.id)
             try {
@@ -633,9 +745,11 @@ object Downloads {
     }
 
     fun remove(context: Context, record: DownloadRecord, deleteFile: Boolean = true) {
+        MultiDownloader.cancel(record.id)
         if (deleteFile) {
             val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             runCatching { dm.remove(record.id) }
+            deleteLocalFiles(context, record.file)
         }
         removeRecord(record.id)
     }

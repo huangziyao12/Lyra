@@ -2319,7 +2319,9 @@ class MainActivity : Activity(), PlayerController.Listener {
         val active = entries.filter { it.second?.status != DownloadManager.STATUS_SUCCESSFUL }
         val done = entries.filter { it.second?.status == DownloadManager.STATUS_SUCCESSFUL }
         val queued = Downloads.pendingCount()
-        downloadCount?.text = if (records.isEmpty() && queued == 0) "" else "${done.size} 首已完成 · 排队 $queued"
+        val totalSpeed = Downloads.totalSpeedBps
+        val speedLabel = if (totalSpeed > 0L) " · 总速度 ${Downloads.formatSpeed(totalSpeed)}" else ""
+        downloadCount?.text = if (records.isEmpty() && queued == 0) "" else "${done.size} 首已完成 · 排队 $queued$speedLabel"
         // 分页样式
         fun styleTab(tab: TextView?, label: String, selected: Boolean) {
             tab ?: return
@@ -2350,11 +2352,12 @@ class MainActivity : Activity(), PlayerController.Listener {
         val pageItems = shown.subList(pageStart, minOf(pageStart + pageSize, shown.size))
         val sig = buildString {
             append(downloadTab).append('|').append(downloadPage).append('|')
-            append(queued).append('|')
+            append(queued).append('|').append(totalSpeed / 1024L).append('|')
             append(downloadSelectionMode).append('|').append(downloadSelected.size).append('|')
             pageItems.forEach { (r, i) ->
                 append(r.id).append(':').append(r.paused).append(':')
-                    .append(i?.status).append(':').append(i?.progress).append(';')
+                    .append(i?.status).append(':').append(i?.progress).append(':')
+                    .append(i?.speedBps?.div(1024L)).append(';')
             }
         }
         if (sig == downloadRenderSignature) return
@@ -2584,7 +2587,18 @@ class MainActivity : Activity(), PlayerController.Listener {
 
     private fun statusText(info: DownloadInfo?): Pair<String, Int> = when (info?.status) {
         DownloadManager.STATUS_SUCCESSFUL -> "已完成" to C.GREEN
-        DownloadManager.STATUS_RUNNING -> "下载中 ${info.progress}%" to C.RED
+        DownloadManager.STATUS_RUNNING -> {
+            val sp = Downloads.formatSpeed(info.speedBps)
+            val size = if (info.totalBytes > 0L) {
+                String.format(
+                    java.util.Locale.US,
+                    " · %.1f/%.1f MB",
+                    info.bytesDownloaded / 1048576.0,
+                    info.totalBytes / 1048576.0,
+                )
+            } else ""
+            ("下载中 ${info.progress}%" + if (sp.isNotEmpty()) " · $sp" else "") + size to C.RED
+        }
         DownloadManager.STATUS_PENDING -> "等待下载" to C.MUTED
         DownloadManager.STATUS_PAUSED -> "已暂停" to C.MUTED
         DownloadManager.STATUS_FAILED -> "下载失败" to C.RED
