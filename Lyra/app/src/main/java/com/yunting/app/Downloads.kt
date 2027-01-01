@@ -179,6 +179,35 @@ object Downloads {
         }
     }
 
+    /** 一次性读取全部下载任务状态：100+ 任务时避免逐条 query 造成卡顿。 */
+    fun statusMap(context: Context): Map<Long, DownloadInfo> {
+        val out = HashMap<Long, DownloadInfo>()
+        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val cursor = runCatching { dm.query(DownloadManager.Query()) }.getOrNull() ?: return out
+        try {
+            val idCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)
+            val statusCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
+            val totalCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+            val sofarCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+            val mimeCol = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE)
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(idCol)
+                val status = cursor.getInt(statusCol)
+                val total = cursor.getLong(totalCol)
+                val sofar = cursor.getLong(sofarCol)
+                val mime = cursor.getString(mimeCol).orEmpty()
+                val progress = if (status == DownloadManager.STATUS_SUCCESSFUL) 100 else {
+                    if (total > 0) ((sofar * 100L) / total).toInt().coerceIn(0, 100) else 0
+                }
+                out[id] = DownloadInfo(status, progress, mime)
+            }
+        } catch (_: Exception) {
+        } finally {
+            cursor.close()
+        }
+        return out
+    }
+
     /** 全部可播放的已下载歌曲，按下载列表顺序组成一个本地歌单。 */
     fun playable(context: Context): List<DownloadedSong> {
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager

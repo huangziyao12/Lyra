@@ -97,6 +97,7 @@ class MainActivity : Activity(), PlayerController.Listener {
     private var downloadTab = 0
     private var downloadTabCurrent: TextView? = null
     private var downloadTabDone: TextView? = null
+    private var downloadPage = 0
     private var downloadRenderSignature = ""
     private val downloadSelected = linkedSetOf<Long>()
     private val downloadHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -2026,6 +2027,7 @@ class MainActivity : Activity(), PlayerController.Listener {
             setOnClickListener {
                 if (downloadTab != index) {
                     downloadTab = index
+                    downloadPage = 0
                     downloadRenderSignature = ""
                     Haptics.tap()
                     renderDownloads()
@@ -2241,7 +2243,8 @@ class MainActivity : Activity(), PlayerController.Listener {
     private fun renderDownloads() {
         val host = downloadHost ?: return
         val records = Downloads.records()
-        val entries = records.map { it to Downloads.status(this, it.id) }
+        val statusMap = Downloads.statusMap(this)
+        val entries = records.map { it to statusMap[it.id] }
         val active = entries.filter { it.second?.status != DownloadManager.STATUS_SUCCESSFUL }
         val done = entries.filter { it.second?.status == DownloadManager.STATUS_SUCCESSFUL }
         downloadCount?.text = if (records.isEmpty()) "" else "${done.size} 首已完成"
@@ -2265,12 +2268,18 @@ class MainActivity : Activity(), PlayerController.Listener {
             hasPaused -> "全部开始"
             else -> "全部暂停"
         }
-        // 只有列表内容真的变化时才重建视图，避免下载很多时每 0.9 秒整页重建导致卡顿
+        // 每页 20 条分页渲染：100+ 下载任务时只创建当前页的视图，避免长列表卡顿
         val shown = if (downloadTab == 0) active else done
+        val pageSize = 20
+        val totalPages = maxOf(1, (shown.size + pageSize - 1) / pageSize)
+        if (downloadPage >= totalPages) downloadPage = totalPages - 1
+        if (downloadPage < 0) downloadPage = 0
+        val pageStart = downloadPage * pageSize
+        val pageItems = shown.subList(pageStart, minOf(pageStart + pageSize, shown.size))
         val sig = buildString {
-            append(downloadTab).append('|').append(downloadSelectionMode).append('|')
-            append(downloadSelected.size).append('|')
-            shown.forEach { (r, i) ->
+            append(downloadTab).append('|').append(downloadPage).append('|')
+            append(downloadSelectionMode).append('|').append(downloadSelected.size).append('|')
+            pageItems.forEach { (r, i) ->
                 append(r.id).append(':').append(r.paused).append(':')
                     .append(i?.status).append(':').append(i?.progress).append(';')
             }
@@ -2285,14 +2294,13 @@ class MainActivity : Activity(), PlayerController.Listener {
         if (downloadTab == 0) {
             if (active.isEmpty()) {
                 host.addView(UI.empty(this, "暂无进行中的下载", "点击上方「已下载」查看已完成的歌曲"))
-            } else {
-                active.forEach { (record, info) -> addDownloadRow(host, record, info) }
+                return
             }
-            return
-        }
-        if (done.isEmpty()) {
-            host.addView(UI.empty(this, "暂无已下载歌曲", "下载完成的歌曲会出现在这里"))
         } else {
+            if (done.isEmpty()) {
+                host.addView(UI.empty(this, "暂无已下载歌曲", "下载完成的歌曲会出现在这里"))
+                return
+            }
             val doneHeader = UI.row(this)
             doneHeader.addView(sectionTitle("已下载 · ${done.size}"), LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
@@ -2306,7 +2314,47 @@ class MainActivity : Activity(), PlayerController.Listener {
                 }
             })
             host.addView(doneHeader)
-            done.forEach { (record, info) -> addDownloadRow(host, record, info) }
+        }
+        pageItems.forEach { (record, info) -> addDownloadRow(host, record, info) }
+        if (totalPages > 1) {
+            val pager = UI.row(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, UI.dp(4), 0, UI.dp(8))
+            }
+            val prev = UI.text(this, "上一页", 12f, if (downloadPage > 0) C.RED else C.FAINT, true).apply {
+                gravity = Gravity.CENTER
+                isClickable = downloadPage > 0
+                setOnClickListener {
+                    if (downloadPage > 0) {
+                        downloadPage--
+                        downloadRenderSignature = ""
+                        Haptics.tap()
+                        renderDownloads()
+                    }
+                }
+                layoutParams = LinearLayout.LayoutParams(0, UI.dp(38), 1f)
+            }
+            val info = UI.text(this, "第 ${downloadPage + 1} / $totalPages 页 · 共 ${shown.size} 条", 11.5f, C.MUTED).apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, UI.dp(38), 1.6f)
+            }
+            val next = UI.text(this, "下一页", 12f, if (downloadPage < totalPages - 1) C.RED else C.FAINT, true).apply {
+                gravity = Gravity.CENTER
+                isClickable = downloadPage < totalPages - 1
+                setOnClickListener {
+                    if (downloadPage < totalPages - 1) {
+                        downloadPage++
+                        downloadRenderSignature = ""
+                        Haptics.tap()
+                        renderDownloads()
+                    }
+                }
+                layoutParams = LinearLayout.LayoutParams(0, UI.dp(38), 1f)
+            }
+            pager.addView(prev)
+            pager.addView(info)
+            pager.addView(next)
+            host.addView(pager)
         }
     }
 
