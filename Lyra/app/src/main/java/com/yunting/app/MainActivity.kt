@@ -1989,10 +1989,15 @@ class MainActivity : Activity(), PlayerController.Listener {
 
     // ---------------- 下载 ----------------
 
+    private var downloadPumpTick = 0
     private val downloadTicker = object : Runnable {
         override fun run() {
-            if (tab == TAB_DOWNLOAD && !isFinishing && !downloadSelectionMode && !downloadConverting) {
-                renderDownloads()
+            if (!isFinishing) {
+                // 不论当前在哪个页面都持续推进待下载队列，保证切到后台/别的页面也逐个下载
+                if (downloadPumpTick++ % 3 == 0) Downloads.pumpQueue(this@MainActivity)
+                if (tab == TAB_DOWNLOAD && !downloadSelectionMode && !downloadConverting) {
+                    renderDownloads()
+                }
             }
             downloadHandler.postDelayed(this, 900L)
         }
@@ -2247,7 +2252,8 @@ class MainActivity : Activity(), PlayerController.Listener {
         val entries = records.map { it to statusMap[it.id] }
         val active = entries.filter { it.second?.status != DownloadManager.STATUS_SUCCESSFUL }
         val done = entries.filter { it.second?.status == DownloadManager.STATUS_SUCCESSFUL }
-        downloadCount?.text = if (records.isEmpty()) "" else "${done.size} 首已完成"
+        val queued = Downloads.pendingCount()
+        downloadCount?.text = if (records.isEmpty() && queued == 0) "" else "${done.size} 首已完成 · 排队 $queued"
         // 分页样式
         fun styleTab(tab: TextView?, label: String, selected: Boolean) {
             tab ?: return
@@ -2278,6 +2284,7 @@ class MainActivity : Activity(), PlayerController.Listener {
         val pageItems = shown.subList(pageStart, minOf(pageStart + pageSize, shown.size))
         val sig = buildString {
             append(downloadTab).append('|').append(downloadPage).append('|')
+            append(queued).append('|')
             append(downloadSelectionMode).append('|').append(downloadSelected.size).append('|')
             pageItems.forEach { (r, i) ->
                 append(r.id).append(':').append(r.paused).append(':')

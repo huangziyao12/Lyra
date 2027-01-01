@@ -45,9 +45,126 @@ object Downloads {
     private val executor = Executors.newFixedThreadPool(2)
     private val main = Handler(Looper.getMainLooper())
     private lateinit var prefs: android.content.SharedPreferences
+    /** 同时交给系统 DownloadManager 的任务上限：一次塞入 100+ 会让系统下载器排队卡死 */
+    private const val MAX_ACTIVE = 2
+    private var pumpRunning = false
+    private var pumpContext: Context? = null
+    private val pumpRunnable = Runnable { pumpContext?.let { pumpQueue(it) } }
 
     fun init(context: Context) {
-        prefs = context.applicationContext.getSharedPreferences("yunting_downloads", Context.MODE_PRIVATE)
+        val app = context.applicationContext
+        prefs = app.getSharedPreferences("yunting_downloads", Context.MODE_PRIVATE)
+        pumpContext = app
+    }
+
+    // ---------------- 应用内待下载队列（持久化，避免一次全部丢给系统下载器卡住） ----------------
+
+    private fun pendingQueue(): MutableList<Pair<Song, String>> {
+        if (!::prefs.isInitialized) return ArrayList()
+        val raw = prefs.getString("pending_queue", null) ?: return ArrayList()
+        val out = ArrayList<Pair<Song, String>>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val song = Song(
+                    id = o.optLong("songId"),
+                    name = o.optString("name"),
+                    artists = o.optString("artists"),
+                    album = o.optString("album"),
+                    cover = o.optString("cover"),
+                    duration = o.optLong("duration"),
+                )
+                out.add(song to o.optString("qualityKey"))
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    @Synchronized
+    private fun savePending(list: List<Pair<Song, String>>) {
+        if (!::prefs.isInitialized) return
+        val arr = JSONArray()
+        for ((song, q) in list) {
+            arr.put(
+                JSONObject()
+                    .put("songId", song.id)
+                    .put("name", song.name)
+                    .put("artists", song.artists)
+                    .put("album", song.album)
+                    .put("cover", song.cover)
+                    .put("duration", song.duration)
+                    .put("qualityKey", q),
+            )
+        }
+        prefs.edit().putString("pending_queue", arr.toString()).apply()
+    }
+
+    fun pendingCount(): Int = pendingQueue().size
+
+    /** 按优先级依次启动待下载队列：最多同时 2 个系统下载任务，完成一个再补一个。 */
+    fun pumpQueue(context: Context) {
+        val app = context.applicationContext
+        pumpContext = app
+        if (pumpRunning) return
+        pumpRunning = true
+        executor.execute {
+            var active = 0
+            var pendingLeft = 0
+            try {
+                val statuses = statusMap(app)
+                val activeList = records().filter { r ->
+                    val st = statuses[r.id]?.status
+                    !r.paused && (st == DownloadManager.STATUS_RUNNING ||
+                        st == DownloadManager.STATUS_PENDING ||
+                        st == DownloadManager.STATUS_PAUSED)
+                }.sortedBy { it.createdAt }
+                if (activeList.size > MAX_ACTIVE) {
+                    // 自愈：历史上一次塞给系统的任务过多导致卡死时，只保留最早的 2 个在跑，
+                    // 其余取消出系统队列并重新排进应用内待下载队列，逐个顺序继续
+                    val dm = app.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                    val queue = pendingQueue()
+                    val extras = activeList.drop(MAX_ACTIVE).sortedByDescending { it.createdAt }
+                    for (r in extras) {
+                        runCatching { dm.remove(r.id) }
+                        removeRecord(r.id)
+                        val song = Song(
+                            id = r.songId,
+                            name = r.name,
+                            artists = r.artists,
+                            album = "",
+                            cover = r.cover,
+                            duration = 0L,
+                        )
+                        queue.add(0, song to r.qualityKey.ifBlank { Store.quality })
+                    }
+                    savePending(queue)
+                }
+                active = minOf(activeList.size, MAX_ACTIVE)
+                while (active < MAX_ACTIVE) {
+                    val queue = pendingQueue()
+                    if (queue.isEmpty()) break
+                    val next = queue.removeAt(0)
+                    savePending(queue)
+                    try {
+                        enqueueBlocking(app, next.first, next.second)
+                        active++
+                    } catch (_: Exception) {
+                        // 该首失败或试听，继续尝试下一首
+                    }
+                }
+                pendingLeft = pendingQueue().size
+            } catch (_: Exception) {
+                pendingLeft = pendingQueue().size
+            } finally {
+                pumpRunning = false
+                main.removeCallbacks(pumpRunnable)
+                if (pendingLeft > 0 || active > 0) {
+                    main.postDelayed(pumpRunnable, 1200L)
+                }
+            }
+        }
     }
 
     private fun safeName(song: Song, quality: SongUrl): String {
@@ -140,21 +257,26 @@ object Downloads {
         executor.execute {
             var ok = 0
             var skipped = 0
-            for ((i, song) in songs.withIndex()) {
+            val queue = pendingQueue()
+            for (song in songs) {
                 try {
                     if (skipExisting && isDownloaded(app, song)) {
                         skipped++
                     } else {
                         if (!skipExisting) removeExisting(app, song)
-                        enqueueBlocking(app, song, qualityKey)
+                        // 不直接 enqueue：先进入应用内待下载队列，由 pumpQueue 控制在跑任务不超过 2 个
+                        if (queue.none { it.first.id == song.id && it.first.name == song.name }) {
+                            queue.add(song to qualityKey)
+                        }
                         ok++
                     }
                 } catch (_: Exception) {
                     skipped++
                 }
-                val done = i + 1
-                main.post { onProgress(done, songs.size) }
             }
+            savePending(queue)
+            main.post { onProgress(songs.size, songs.size) }
+            pumpQueue(app)
             main.post { onFinish(ok, skipped) }
         }
     }
