@@ -268,9 +268,12 @@ object UI {
         selected: String,
         onPick: (Quality) -> Unit,
     ) {
-        val labels = QUALITIES.map { q ->
-            if (q.vip) "${q.label}    ${q.detail}" else "${q.label}    ${q.detail}"
-        }.toTypedArray()
+        // 统一使用液态玻璃底部选择面板（与下载音质、菜单弹层同一套玻璃材质）
+        if (ctx is Activity) {
+            GlassQualitySheet.show(ctx, title, selected, onPick)
+            return
+        }
+        val labels = QUALITIES.map { q -> "${q.label}    ${q.detail}" }.toTypedArray()
         val index = QUALITIES.indexOfFirst { it.key == selected }.coerceAtLeast(0)
         dialogBuilder(ctx)
             .setTitle(title)

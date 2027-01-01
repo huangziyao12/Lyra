@@ -1476,9 +1476,9 @@ class MainActivity : Activity(), PlayerController.Listener {
         }
 
     private fun settingsCard(): View {
+        // 整块设置区使用液态玻璃卡片：折射固定光晕背景层，滚动时不变形
         val card = UI.column(this).apply {
-            background = UI.round(C.SURFACE, 24)
-            elevation = UI.dp(1.5f).toFloat()
+            background = null
             setPadding(0, UI.dp(8), 0, UI.dp(8))
         }
         fun groupLabel(title: String): View = UI.text(this@MainActivity, "●  $title", 11f, C.RED, true).apply {
@@ -1854,7 +1854,12 @@ class MainActivity : Activity(), PlayerController.Listener {
         ))
         about.addView(UI.text(this, appVersionName().ifBlank { "-" }, 12f, C.FAINT))
         card.addView(about)
-        return card
+        val glass = glassSurface(24, tintAlpha = 0.26f, dispersion = 0.05f, bevelDp = 14, refractionDp = 8)
+        glass.addView(card, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
+        return glass
     }
 
     private fun createPlaylistDialog() {
@@ -1962,7 +1967,17 @@ class MainActivity : Activity(), PlayerController.Listener {
             return
         }
         lists.forEach { p ->
-            host.addView(playlistRow(this, p) { openPlaylist(p) })
+            val item = playlistRow(this, p) { openPlaylist(p) }
+            item.background = UI.rippleBg(Color.TRANSPARENT, 18, 0x10111111)
+            val tile = glassSurface(20, tintAlpha = 0.24f, dispersion = 0.05f, bevelDp = 12, refractionDp = 6)
+            tile.addView(item, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+            host.addView(tile, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = UI.dp(10) })
         }
     }
 

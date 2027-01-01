@@ -52,6 +52,28 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
     private lateinit var selectionBar: LinearLayout
     private lateinit var selectionCount: TextView
     private lateinit var selectAllButton: TextView
+    private lateinit var glassBackdrop: View
+
+    /** 歌单页液态玻璃面板：折射固定光晕背景，不随列表滚动而变形。 */
+    private fun glassPanel(radiusDp: Int): AppGlassView = AppGlassView(this).apply {
+        cornerRadius = UI.dp(radiusDp).toFloat()
+        material = com.example.liquidglass.GlassMaterial.REGULAR
+        backdropSource = glassBackdrop
+        enableDynamicBackground = false
+        enablePressEffect = false
+        enableShadow = false
+        enableEdgeHighlight = true
+        enableChromaticDispersion = true
+        dispersionStrength = 0.05f
+        bevelWidth = UI.dp(12).toFloat()
+        refractionHeight = UI.dp(7).toFloat()
+        refractionFalloff = 2.2f
+        blurAmount = 0.10f
+        saturation = 150f
+        enableAdaptiveTint = false
+        overLight = !Theme.dark
+        setGlassTint(C.GLASS_TINT, 0.24f)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,7 +117,8 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
     }
 
     private fun buildUi() {
-        val root = UI.column(this).apply { setBackgroundColor(C.BG) }
+        val root = UI.column(this).apply { background = C.ambientBackdrop(this@PlaylistActivity) }
+        glassBackdrop = View(this).apply { background = C.ambientBackdrop(this@PlaylistActivity) }
         val actions = UI.row(this)
         actions.addView(UI.iconButton(this, Icon.SEARCH, C.TEXT, 21, 40) {
             Haptics.tap()
@@ -157,15 +180,19 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
             dividerHeight = 0
             setPadding(if (land) UI.dp(36) else UI.dp(8), 0, if (land) UI.dp(36) else UI.dp(8), UI.dp(24))
             clipToPadding = false
-            setBackgroundColor(C.BG)
+            setBackgroundColor(Color.TRANSPARENT)
             isVerticalScrollBarEnabled = false
         }
+        frame.addView(glassBackdrop, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
         frame.addView(listView, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         ))
         loadingHost = FrameLayout(this).apply {
-            setBackgroundColor(C.BG)
+            setBackgroundColor(Color.TRANSPARENT)
             addView(UI.loading(this@PlaylistActivity, "正在加载歌单…"), FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -366,13 +393,10 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
         }
     }
 
-    private fun buildHeader(): LinearLayout {
-        val header = UI.column(this).apply {
+    private fun buildHeader(): View {
+        val content = UI.column(this).apply {
             setPadding(UI.dp(8), UI.dp(4), UI.dp(8), UI.dp(10))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(C.RED_SOFT, C.BG),
-            ).apply { cornerRadius = UI.dp(18).toFloat() }
+            background = null
         }
         val top = UI.row(this).apply {
             setPadding(UI.dp(6), UI.dp(8), UI.dp(6), UI.dp(4))
@@ -405,7 +429,7 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
         }
         info.addView(headerDesc)
         top.addView(info)
-        header.addView(top)
+        content.addView(top)
 
         val buttons = UI.row(this).apply {
             setPadding(UI.dp(6), UI.dp(14), UI.dp(6), UI.dp(10))
@@ -443,7 +467,7 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
             }
         }
         buttons.addView(favoriteButton)
-        header.addView(buttons)
+        content.addView(buttons)
 
         continueButton = UI.outlineButton(this, "继续播放", C.RED, 40, 12.5f).apply {
             visibility = View.GONE
@@ -452,7 +476,7 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
                 continuePlay()
             }
         }
-        header.addView(continueButton, LinearLayout.LayoutParams(
+        content.addView(continueButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             UI.dp(40),
         ).apply {
@@ -462,7 +486,7 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
         })
 
         nowPlayingHost = UI.column(this)
-        header.addView(nowPlayingHost)
+        content.addView(nowPlayingHost)
 
         val countRow = UI.row(this).apply {
             setPadding(UI.dp(8), UI.dp(4), UI.dp(8), UI.dp(2))
@@ -470,8 +494,10 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
         countText = UI.text(this, "歌曲", 15f, C.TEXT, true)
         countRow.addView(countText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         countRow.addView(UI.text(this, "长按歌曲批量选择", 10.5f, C.FAINT))
-        header.addView(countRow)
-        return header
+        content.addView(countRow)
+        val glass = glassPanel(24)
+        glass.addView(content, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return glass
     }
 
     private fun load() {
@@ -837,7 +863,7 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
             val song = displaySongs()[position]
             val active = PlayerController.current?.id == song.id &&
                 PlayerController.current?.name == song.name
-            return songRow(
+            val row = songRow(
                 this@PlaylistActivity,
                 song,
                 index = position,
@@ -866,11 +892,25 @@ class PlaylistActivity : Activity(), PlayerController.Listener {
                     }
                 } else null,
             ).apply {
-                layoutParams = android.widget.AbsListView.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                )
+                background = UI.rippleBg(if (active) C.RED_SOFT else Color.TRANSPARENT, 18, 0x10111111)
             }
+            val tile = glassPanel(18)
+            tile.addView(row, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+            val wrap = FrameLayout(this@PlaylistActivity).apply {
+                setPadding(0, 0, 0, UI.dp(8))
+            }
+            wrap.addView(tile, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+            wrap.layoutParams = android.widget.AbsListView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+            return wrap
         }
     }
 }
