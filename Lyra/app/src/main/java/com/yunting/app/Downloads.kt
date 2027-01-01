@@ -661,6 +661,34 @@ object Downloads {
         }
     }
 
+    /** 单条暂停的下载：再点一下即从头继续下载（重新入队并移除旧的暂停记录）。 */
+    fun resume(context: Context, record: DownloadRecord) {
+        val app = context.applicationContext
+        executor.execute {
+            try {
+                val song = Song(
+                    id = if (record.songId > 0L) record.songId else -record.id,
+                    name = record.name,
+                    artists = record.artists,
+                    album = "",
+                    cover = record.cover,
+                    duration = 0L,
+                )
+                val newRecord = enqueueBlocking(app, song, record.qualityKey.ifBlank { Store.quality })
+                removeRecord(record.id)
+                main.post {
+                    Haptics.success()
+                    UI.toast(app, "继续下载：${newRecord.name}")
+                }
+            } catch (e: Exception) {
+                main.post {
+                    Haptics.warn()
+                    UI.toast(app, "继续下载失败：${e.message ?: "未知错误"}")
+                }
+            }
+        }
+    }
+
     /** 清空应用内待下载队列（不影响已在系统下载器里的任务）。 */
     fun clearPendingQueue() {
         savePending(emptyList())

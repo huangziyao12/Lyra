@@ -2421,7 +2421,7 @@ class MainActivity : Activity(), PlayerController.Listener {
                 when {
                     downloadSelectionMode -> toggleDownloadSelection(record)
                     completed -> playDownloaded(record)
-                    record.paused -> UI.toast(this@MainActivity, "该下载已暂停")
+                    record.paused -> Downloads.resume(this@MainActivity, record)
                     else -> UI.toast(this@MainActivity, statusText(info).first)
                 }
             }
