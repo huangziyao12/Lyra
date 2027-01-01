@@ -2375,6 +2375,31 @@ class MainActivity : Activity(), PlayerController.Listener {
         texts.addView(UI.text(this, "$status · ${record.quality}", 10.5f, color, maxLines = 1).apply {
             setPadding(0, UI.dp(4), 0, 0)
         })
+        // 当前下载进度条：仅对未完成且非失败的下载显示
+        if (!completed && info?.status != DownloadManager.STATUS_FAILED) {
+            val progress = if (info?.status == DownloadManager.STATUS_SUCCESSFUL) 100 else (info?.progress ?: 0).coerceIn(0, 100)
+            val bar = android.widget.ProgressBar(
+                this,
+                null,
+                android.R.attr.progressBarStyleHorizontal,
+            ).apply {
+                max = 100
+                this.progress = progress
+                progressTintList = ColorStateList.valueOf(if (record.paused) C.FAINT else C.RED)
+                progressBackgroundTintList = ColorStateList.valueOf(
+                    if (Theme.dark) 0x26FFFFFF else 0x16000000,
+                )
+                minimumHeight = UI.dp(4)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    UI.dp(4),
+                ).apply {
+                    topMargin = UI.dp(6)
+                    rightMargin = UI.dp(4)
+                }
+            }
+            texts.addView(bar)
+        }
         row.addView(texts)
         if (!downloadSelectionMode) {
             if (completed) {
